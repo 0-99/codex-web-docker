@@ -48,6 +48,10 @@ jobs:
       - name: Confirm optional tools are absent from the runtime
         run: docker run --rm --network none --entrypoint /bin/sh codex-web-chat-test:ci -ec '! command -v gh; ! command -v git'
       - name: Exercise the built Web image in the real browser
+        env:
+          # Recreate both homes for each pass; completed onboarding can hide
+          # the timing fault seen when main first opens a saved conversation.
+          CODEX_TEST_RUNTIME_COLD_STARTS: 3
         shell: bash
         run: |
           set -euo pipefail
@@ -59,6 +63,7 @@ jobs:
               "CODEX_TEST_NETWORK_CONTAINER=$CODEX_TEST_NETWORK_CONTAINER" \
               "CODEX_TEST_CLI_SECURITY_OPTS=$CODEX_TEST_CLI_SECURITY_OPTS" \
               CODEX_TEST_WEB_IMAGE_REF=codex-web-chat-test:ci \
+              "CODEX_TEST_RUNTIME_COLD_STARTS=$CODEX_TEST_RUNTIME_COLD_STARTS" \
               CODEX_TEST_NETWORK_ISOLATED=1 \
               "$(command -v node)" --test test/integration/runtime-image.mjs
       - name: Build the combined Web and CLI image

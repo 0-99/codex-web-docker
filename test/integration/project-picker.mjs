@@ -56,11 +56,16 @@ export function withoutProjectPickerHandler(source) {
 
 async function openProjectDialog(page, base, dismissDialogs) {
   await page.goto(base);
-  await dismissDialogs(page);
-  await page
+  const projectSelector = page
     .getByRole("button", { name: /^(Choose project|Change project:)/ })
-    .first()
-    .click();
+    .first();
+  // The real CLI fixture deliberately delays thread/start by 25 seconds.
+  // A fresh renderer must also initialize auth and routing, so Playwright's
+  // default 30-second action budget is too short for startup. Wait for the
+  // actual main surface first; keep the Add/picker deadline below unchanged.
+  await projectSelector.waitFor({ state: "visible", timeout: 60_000 });
+  await dismissDialogs(page);
+  await projectSelector.click();
   const dialog = page.getByRole("dialog", {
     name: "Create project",
     exact: true,
@@ -199,11 +204,44 @@ export async function verifyProjectFolderPicker(
   await t.test(
     "issue #22 control: the same Add action fails without the upstream IPC handler",
     async () => {
-      const control = await page.context().newPage();
+      const browser = page.context().browser();
+      assert.ok(browser, "The control needs an independent browser context");
+      // This is a sequential fault-injection control, not a concurrent-client
+      // test. Retire the positive renderer before attaching another one to the
+      // shared backend, so its notifications cannot affect control startup.
+      await page.close();
+      // The positive page has already loaded the original module graph. Start
+      // the fault injection with an empty browser cache and no service worker,
+      // so its intercepted preload cannot mix with cached original modules.
+      const controlContext = await browser.newContext({
+        locale: "en-US",
+        serviceWorkers: "block",
+      });
+      const control = await controlContext.newPage();
       let mutated = 0;
+      let preloadStatus = null;
+      const errors = [];
+      control.on("pageerror", (error) => errors.push(error.message));
+      control.on("console", (message) => {
+        if (message.type() === "error") errors.push(message.text().slice(0, 500));
+      });
+      control.on("requestfailed", (request) => {
+        if (new URL(request.url()).hostname === "127.0.0.1") {
+          errors.push(`${new URL(request.url()).pathname}: ${request.failure()?.errorText}`);
+        }
+      });
       try {
+        // The real splash uses browser focus, and a fresh page can receive its
+        // own late model promotion. Give this page the same real UI handling
+        // as the positive case before trying to open the project selector.
+        await control.bringToFront();
+        await control.addLocatorHandler(
+          control.getByRole("button", { name: "Continue with current model", exact: true }),
+          (button) => button.click(),
+        );
         await control.route("**/assets/preload.js", async (route) => {
           const response = await route.fetch();
+          preloadStatus = response.status();
           const body = withoutProjectPickerHandler(await response.text());
           mutated++;
           await route.fulfill({ response, body });
@@ -225,10 +263,16 @@ export async function verifyProjectFolderPicker(
           "The unhandled Add action must not add a source folder",
         );
       } catch (error) {
+        console.log(JSON.stringify({
+          controlUrl: control.url(), mutated, preloadStatus, errors,
+          focus: await control.evaluate(() => ({
+            focused: document.hasFocus(), visibility: document.visibilityState,
+          })).catch(() => null),
+        }));
         await diagnostics(control, "control").catch(() => {});
         throw error;
       } finally {
-        await control.close();
+        await controlContext.close();
       }
     },
   );

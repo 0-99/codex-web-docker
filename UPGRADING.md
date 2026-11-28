@@ -144,7 +144,29 @@ navigate real container directories, and return the selected folder to the form.
 A separate page removes only the picker IPC handler from the shipped preload
 and requires that same Add action to fail at opening the picker. This control
 guards against a regression test that passes without the upstream correction.
-Failure screenshots and HTML are retained as built-image browser artifacts.
+The Docker browser workflow repeats with three fresh CLI/Web homes and browser
+contexts. Wait for the main surface before selecting a saved conversation: an
+absent Skip button can be the blank, asynchronous transition out of onboarding,
+and navigation sent in that interval can be redirected back to the welcome
+screen. The first pass pauses the real wizard immediately before completion,
+replays that premature navigation and verifies that it produces no thread-load
+RPC. It then releases completion and opens the saved chat using the real sidebar.
+The other passes exercise ordinary startup without that pause. The pinned
+`onboarding-page` completion marker must be reviewed on Desktop upgrades.
+One locator handler per page dismisses late model promotions; the explicit
+dialog helper must not click the same button, because Playwright would run the
+handler first and leave that second click waiting for an already removed target.
+Use a separate browser context for the modified-preload picker control, with an
+empty cache and service workers blocked so its response interception owns the
+module graph. Close the positive page first so this sequential fault-injection
+control has one active renderer. Activate its tab and install its own promotion
+handler.
+Wait up to 60 seconds for the control's main project selector before interacting:
+the CLI fixture already delays thread/start by 25 seconds, in addition to cold
+renderer initialization. The targeted Add-to-picker assertion retains its
+separate eight-second deadline.
+Failure screenshots, HTML, visible text and requested routes are retained as
+built-image browser artifacts, including failures before the folder picker.
 
 The sole required container is recorded as `supported` in
 `test/integration/images.json`, currently `ghcr.io/icoretech/codex-docker:0.172.0`.
