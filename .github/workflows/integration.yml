@@ -82,6 +82,13 @@ jobs:
           docker ps -aq --filter name=codex-ci-all-in-one- | xargs -r docker rm --force
           docker ps -aq --filter name=codex-ci-cli- | xargs -r docker rm --force
           docker rm --force codex-ci-network-supported || true
+      - name: Keep built-image browser failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: built-image-browser
+          path: scratch/integration-results/
+          if-no-files-found: ignore
 
   integration:
     name: Real Desktop with ${{ matrix.cli }} CLI

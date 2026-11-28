@@ -7,6 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { chromium } from "playwright";
 import { appServerFixture, pairingGateway, rpcSocket, until } from "./support.mjs";
+import { verifyProjectFolderPicker } from "./project-picker.mjs";
 
 function docker(args) {
   return execFileSync("docker", args, { encoding: "utf8", timeout: 30_000 });
@@ -156,7 +157,10 @@ test("built Web runtime opens a saved chat and creates exactly one new chat", { 
 
   const browser = await chromium.launch({ headless: true });
   server.cleanup(() => browser.close());
-  const page = await browser.newPage({ locale: "en-US" });
+  // The picker regression opens a second page for its pre-fix control. An
+  // explicit context permits multiple pages while sharing the same locale.
+  const context = await browser.newContext({ locale: "en-US" });
+  const page = await context.newPage();
   page.setDefaultTimeout(45_000);
   // Promotions can arrive after the chat becomes visible, so also handle them
   // immediately before Playwright attempts an otherwise blocked action.
@@ -236,6 +240,9 @@ test("built Web runtime opens a saved chat and creates exactly one new chat", { 
     "the new local thread sends its turn to the same app-server");
     assert.equal(server.model.requests.length, 3);
     assert.equal(containerState(name).Pid, initialPid, "the same Web backend process survives both chats");
+    assert.deepEqual(pageErrors, []);
+    await verifyProjectFolderPicker(t, page, base, server.workspace, dismissDialogs);
+    assert.equal(containerState(name).Pid, initialPid, "the Web backend also survives the project folder picker");
     assert.deepEqual(pageErrors, []);
     console.log(JSON.stringify({
       persistentThreadsAdded: [...finalThreads].filter((id) => !initialThreads.has(id)).length,

@@ -138,6 +138,14 @@ finite retry exhaustion, and creates/reuses a fresh named Codex-home volume.
 
 ### Offline integration CI
 
+The built-image browser check covers issue #22 through the actual New Project
+form: open Add, cancel with the button and Escape, preserve the project name,
+navigate real container directories, and return the selected folder to the form.
+A separate page removes only the picker IPC handler from the shipped preload
+and requires that same Add action to fail at opening the picker. This control
+guards against a regression test that passes without the upstream correction.
+Failure screenshots and HTML are retained as built-image browser artifacts.
+
 The sole required container is recorded as `supported` in
 `test/integration/images.json`, currently `ghcr.io/icoretech/codex-docker:0.172.0`.
 The workflow executes the pulled image with its normal entrypoint and verifies
