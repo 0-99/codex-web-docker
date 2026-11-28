@@ -55,13 +55,47 @@ async function dismissDialogs(page) {
     const skip = page.getByRole("button", {
       name: /^(Skip|Skip setup|Skip for now|Not now|Maybe later|Close)$/i,
     }).last();
-    if (await keepModel.isVisible()) await keepModel.click();
+    // The locator handler owns this promotion. A manual click here would
+    // trigger that handler first, then wait on the button it just removed.
+    // The next real sidebar/composer action lets the handler dismiss it once.
+    if (await keepModel.isVisible()) return;
     else if (await skip.isVisible()) await skip.click();
     else await page.keyboard.press("Escape");
   }
 }
 
-test("built Web runtime opens a saved chat and creates exactly one new chat", { timeout: 240_000 }, async (t) => {
+async function finishOnboarding(page, mainVisible) {
+  const skip = page.getByRole("button", { name: /^(Skip|Skip setup|Skip for now|Not now)$/i }).last();
+  for (let step = 0; step < 8; step++) {
+    // A missing Skip button can mean an asynchronous transition, not a ready
+    // application. Wait for the next optional step or the actual main surface.
+    await until(async () => {
+      await dismissDialogs(page);
+      return (await mainVisible()) || (await skip.isVisible());
+    }, "next onboarding step or main surface", 60_000);
+    if (await mainVisible()) return;
+    const heading = page.getByRole("heading", { level: 1 }).first();
+    const previousHeading = await heading.textContent();
+    await skip.click();
+    await until(async () =>
+      (await mainVisible()) || !(await skip.isVisible()) ||
+      (await heading.textContent().catch(() => null)) !== previousHeading,
+    "onboarding step changes", 15_000);
+  }
+  throw new Error("Optional onboarding did not reach the main surface");
+}
+
+const coldStarts = Number(process.env.CODEX_TEST_RUNTIME_COLD_STARTS ?? 1);
+assert.ok(Number.isInteger(coldStarts) && coldStarts >= 1 && coldStarts <= 5);
+
+// Fresh homes and browser contexts expose startup ordering that a reused,
+// already-onboarded profile would conceal.
+for (let coldStart = 1; coldStart <= coldStarts; coldStart++) {
+  test(`built Web runtime opens a saved chat and creates exactly one new chat (cold start ${coldStart})`,
+    { timeout: 240_000 }, (t) => verifyRuntime(t, coldStart));
+}
+
+async function verifyRuntime(t, coldStart) {
   assert.equal(process.env.CODEX_TEST_NETWORK_ISOLATED, "1");
   const image = process.env.CODEX_TEST_WEB_IMAGE_REF;
   const anchor = process.env.CODEX_TEST_NETWORK_CONTAINER;
@@ -157,10 +191,43 @@ test("built Web runtime opens a saved chat and creates exactly one new chat", { 
 
   const browser = await chromium.launch({ headless: true });
   server.cleanup(() => browser.close());
-  // The picker regression opens a second page for its pre-fix control. An
-  // explicit context permits multiple pages while sharing the same locale.
+  // Give this positive profile an explicit locale. The modified-preload picker
+  // control creates its own context so it starts with independent browser state.
   const context = await browser.newContext({ locale: "en-US" });
+  if (coldStart === 1) await context.route("**/onboarding-page-*.js", async (route) => {
+    const response = await route.fetch();
+    const source = await response.text();
+    // Pause only the real wizard's final asynchronous transition. This gives
+    // the old test's premature navigation a deterministic reproduction without
+    // changing authentication, onboarding decisions, routes or CLI responses.
+    const marker = "e.get(rc)===o&&";
+    assert.equal(source.split(marker).length, 2, "locate pinned Desktop onboarding completion");
+    await route.fulfill({
+      response,
+      body: source.replace(marker, `
+        if (a != null && c === Z.Complete && !window.__CODEX_CI_PAUSED_ONCE__) {
+          window.__CODEX_CI_PAUSED_ONCE__ = true;
+          await new Promise(resolve => {
+            const deadline = setTimeout(() => {
+              window.__CODEX_CI_PAUSE_EXPIRED__ = true;
+              resolve();
+            }, 15000);
+            window.__CODEX_CI_RELEASE_ONBOARDING__ = () => {
+              clearTimeout(deadline);
+              resolve();
+            };
+          });
+        }
+        ${marker}`),
+    });
+  });
   const page = await context.newPage();
+  await page.addInitScript(() => {
+    window.__CODEX_CI_NAVIGATIONS__ = [];
+    window.addEventListener("message", ({ data }) => {
+      if (data?.type === "navigate-to-route") window.__CODEX_CI_NAVIGATIONS__.push(data.path);
+    });
+  });
   page.setDefaultTimeout(45_000);
   // Promotions can arrive after the chat becomes visible, so also handle them
   // immediately before Playwright attempts an otherwise blocked action.
@@ -173,42 +240,67 @@ test("built Web runtime opens a saved chat and creates exactly one new chat", { 
   let startsBeforeNewClick = null;
   let startsAfterNewClick = null;
   let persistedAfterCount = null;
+  let stage = "open initial deep link";
   try {
+    const savedResponse = page.getByText("CI assistant response 1", { exact: true }).first();
+    const threadLink = page.locator(`[href*="${threadId}"], [data-thread-id="${threadId}"]`).first();
+    const threadTitle = page.getByText("Create the saved CI conversation.", { exact: false }).first();
+    const mainVisible = async () => (await savedResponse.isVisible()) ||
+      (await threadLink.isVisible()) || (await threadTitle.isVisible());
     await page.goto(`${base}thread/${threadId}`);
     await until(async () =>
       (await page.getByText("CI assistant response 1", { exact: true }).first().isVisible()) ||
       (await page.getByText("What type of work do you do?", { exact: true }).isVisible()),
     "saved chat or first-run screen", 60_000);
-    if (await page.getByText("What type of work do you do?", { exact: true }).isVisible()) {
-      for (let step = 0; step < 8; step++) {
-        const skip = page.getByRole("button", { name: /^(Skip|Skip setup|Skip for now|Not now)$/i }).last();
-        if (!(await skip.isVisible())) break;
-        await skip.click();
-      }
+    if (coldStart === 1) {
+      stage = "control: navigation before onboarding completion";
+      await page.getByRole("button", { name: "Skip", exact: true }).click();
+      await until(() => page.evaluate(() => typeof window.__CODEX_CI_RELEASE_ONBOARDING__ === "function"),
+        "real onboarding completion is paused", 10_000);
+      // Replay the old one-shot navigation in the empty transition window.
+      // The real startup router must still enforce onboarding at this point.
+      await page.evaluate((id) => window.dispatchEvent(new MessageEvent("message", {
+        data: { type: "navigate-to-route", path: `/local/${id}` },
+      })), threadId);
+      await page.evaluate(() => window.__CODEX_CI_RELEASE_ONBOARDING__());
+      await finishOnboarding(page, mainVisible);
+      assert.equal(page.url(), base, "onboarding redirected the premature saved-chat route to home");
+      assert.equal(await page.evaluate(() => Boolean(window.__CODEX_CI_PAUSE_EXPIRED__)), false,
+        "the control released the real completion before its safety deadline");
+      assert.equal(await savedResponse.isVisible(), false,
+        "the old navigation does not open the saved chat across onboarding");
+      assert.equal(rpcCount(gateway, "thread/read") + rpcCount(gateway, "thread/resume"), 0,
+        "the premature navigation reproduces the missing thread-load RPCs");
+      console.log("Verified onboarding timing control: premature navigation loses the saved chat without a thread-load RPC");
     }
-    // First-run onboarding can replace the deep link with its own memory route.
-    // Ask the real Desktop router to restore the seeded local thread afterward.
-    await page.evaluate((id) => window.dispatchEvent(new MessageEvent("message", {
-      data: { type: "navigate-to-route", path: `/local/${id}` },
-    })), threadId);
-    await page.getByText("CI assistant response 1", { exact: true }).first().waitFor();
+    stage = "wait for onboarding and select the saved thread";
+    await finishOnboarding(page, mainVisible);
+    // A fresh profile can discard its initial deep link during onboarding.
+    // Select the real sidebar entry only after the main surface is ready.
+    if (!(await savedResponse.isVisible())) {
+      await dismissDialogs(page);
+      if (await threadLink.isVisible()) await threadLink.click();
+      else await threadTitle.click();
+    }
+    await savedResponse.waitFor();
 
     // Navigate away, then select the saved chat through a real sidebar element.
+    stage = "select saved thread in sidebar";
     await page.goto(base);
     await dismissDialogs(page);
-    const threadLink = page.locator(`[href*="${threadId}"], [data-thread-id="${threadId}"]`).first();
-    const threadTitle = page.getByText("Create the saved CI conversation.", { exact: false }).first();
     await until(async () => (await threadLink.isVisible()) || (await threadTitle.isVisible()), "saved chat in sidebar", 45_000);
     await dismissDialogs(page);
     if (await threadLink.isVisible()) await threadLink.click();
     else await threadTitle.click();
     await page.getByText("CI assistant response 1", { exact: true }).first().waitFor();
     await dismissDialogs(page);
+    stage = "continue saved thread";
     const composer = page.locator('[contenteditable="true"]:visible').first();
     await composer.fill("Continue the saved CI conversation.");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await page.getByText("CI assistant response 2", { exact: true }).first().waitFor();
 
+    stage = "create one new thread";
     startsBeforeNewClick = rpcCount(gateway, "thread/start");
     const newChat = page.getByRole("button", { name: /new (chat|thread|conversation)/i }).first();
     await newChat.click();
@@ -241,6 +333,7 @@ test("built Web runtime opens a saved chat and creates exactly one new chat", { 
     assert.equal(server.model.requests.length, 3);
     assert.equal(containerState(name).Pid, initialPid, "the same Web backend process survives both chats");
     assert.deepEqual(pageErrors, []);
+    stage = "project folder picker";
     await verifyProjectFolderPicker(t, page, base, server.workspace, dismissDialogs);
     assert.equal(containerState(name).Pid, initialPid, "the Web backend also survives the project folder picker");
     assert.deepEqual(pageErrors, []);
@@ -252,6 +345,22 @@ test("built Web runtime opens a saved chat and creates exactly one new chat", { 
       backendPidUnchanged: true,
     }));
   } catch (error) {
+    // Capture failures before the picker as well. A healthy backend with no
+    // thread/read request needs the actual renderer state to diagnose startup.
+    const directory = path.resolve("scratch/integration-results");
+    await fs.mkdir(directory, { recursive: true });
+    const visibleText = await page.locator("body").innerText().catch(() => "unavailable");
+    const navigations = await page.evaluate(() => window.__CODEX_CI_NAVIGATIONS__ ?? []).catch(() => []);
+    const artifact = path.join(directory, `runtime-cold-start-${coldStart}`);
+    const captures = await Promise.allSettled([
+      page.screenshot({ path: `${artifact}.png`, fullPage: true }),
+      page.content().then((html) => fs.writeFile(`${artifact}.html`, html)),
+      fs.writeFile(`${artifact}.json`, JSON.stringify({ stage, url: page.url(), visibleText, navigations }, null, 2)),
+    ]);
+    for (const capture of captures) {
+      if (capture.status === "rejected") console.log(`Could not capture browser diagnostic: ${capture.reason}`);
+    }
+    console.log(JSON.stringify({ stage, url: page.url(), visibleText: visibleText.slice(0, 4000), navigations }));
     const methods = gateway.traffic
       .filter(({ direction }) => direction === "request")
       .map(({ message }) => message.method);
@@ -271,4 +380,4 @@ test("built Web runtime opens a saved chat and creates exactly one new chat", { 
       { cause: error },
     );
   }
-});
+}
