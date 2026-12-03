@@ -380,14 +380,17 @@ test(
     cleanup(() => browser.close());
     const page = await browser.newPage({ locale: "en-US" });
     const browserErrors = [];
-    page.on("pageerror", (error) => browserErrors.push(error.message));
-    page.on("response", (response) => {
-      if (response.status() >= 400 && response.url().startsWith(base)) {
-        browserErrors.push(
-          `${response.status()} ${new URL(response.url()).pathname}`,
-        );
-      }
-    });
+    function observeBrowser(page) {
+      page.on("pageerror", (error) => browserErrors.push(error.message));
+      page.on("response", (response) => {
+        if (response.status() >= 400 && response.url().startsWith(base)) {
+          browserErrors.push(
+            `${response.status()} ${new URL(response.url()).pathname}`,
+          );
+        }
+      });
+    }
+    observeBrowser(page);
     assert.equal((await fetch(`${base}__backend/status`)).status, 401);
     await page.goto(`${base}thread/${threadId}`);
     await page.getByRole("heading", { name: "Set up Codex Web" }).waitFor();
@@ -420,67 +423,91 @@ test(
       200,
     );
     await page.goto(`${base}thread/${threadId}`);
-    try {
-      await until(
-        async () => {
-          const visibleText = await page.locator("body").innerText();
-          return (
-            visibleText.includes("CI assistant response 1") ||
-            visibleText.includes("What type of work do you do?")
-          );
-        },
-        "saved chat or first-run screen",
-        90_000,
-      );
-    } catch (error) {
-      throw new Error(
-        `${error.message}; state=${docker(["inspect", "--format", "{{.State.Status}}/{{.State.ExitCode}}", name])}; url=${page.url()}; visibleText=${(await page.locator("body").innerText()).slice(0, 1200)}; browserErrors=${browserErrors.slice(-16).join(" | ")}; logs=${failureLogs(name)}`,
-        { cause: error },
-      );
-    }
-    if (
-      (await page.locator("body").innerText()).includes(
-        "What type of work do you do?",
-      )
-    ) {
-      for (let step = 0; step < 8; step++) {
-        const skip = page
-          .getByRole("button", {
-            name: /^(Skip|Skip setup|Skip for now|Not now)$/i,
-          })
-          .last();
-        if (!(await skip.isVisible())) break;
-        await skip.click();
+    // A replacement container and a fresh browser context can show Desktop
+    // onboarding again. Wait for the renderer before sending navigation on
+    // both visits so the message cannot arrive before its listener exists.
+    async function openSavedConversation(page) {
+      try {
+        await until(
+          async () => {
+            const visibleText = await page.locator("body").innerText();
+            return (
+              visibleText.includes("CI assistant response 1") ||
+              visibleText.includes("What type of work do you do?") ||
+              visibleText.includes(
+                "Create the saved all-in-one conversation.",
+              ) ||
+              (await page
+                .locator('[contenteditable="true"]:visible')
+                .first()
+                .isVisible())
+            );
+          },
+          "Desktop chat, composer or first-run screen",
+          90_000,
+        );
+      } catch (error) {
+        throw new Error(
+          `${error.message}; state=${docker(["inspect", "--format", "{{.State.Status}}/{{.State.ExitCode}}", name])}; url=${page.url()}; visibleText=${(await page.locator("body").innerText()).slice(0, 1200)}; browserErrors=${browserErrors.slice(-16).join(" | ")}; logs=${failureLogs(name)}`,
+          { cause: error },
+        );
       }
-    }
-    await dismissDialogs(page);
-    await page.evaluate(
-      (id) =>
-        window.dispatchEvent(
-          new MessageEvent("message", {
-            data: { type: "navigate-to-route", path: `/local/${id}` },
-          }),
-        ),
-      threadId,
-    );
-    const savedResponse = page
-      .getByText("CI assistant response 1", { exact: true })
-      .first();
-    try {
-      await savedResponse.waitFor({ timeout: 10_000 });
-    } catch {
+      if (
+        (await page.locator("body").innerText()).includes(
+          "What type of work do you do?",
+        )
+      ) {
+        for (let step = 0; step < 8; step++) {
+          const skip = page
+            .getByRole("button", {
+              name: /^(Skip|Skip setup|Skip for now|Not now)$/i,
+            })
+            .last();
+          if (!(await skip.isVisible())) break;
+          const before = await page.locator("body").innerText();
+          await skip.click();
+          await until(
+            async () => (await page.locator("body").innerText()) !== before,
+            "onboarding advances",
+            10_000,
+          );
+        }
+      }
       await dismissDialogs(page);
-      const recent = page
-        .getByText("Create the saved all-in-one conversation.", {
-          exact: false,
-        })
+      await page.evaluate(
+        (id) =>
+          window.dispatchEvent(
+            new MessageEvent("message", {
+              data: { type: "navigate-to-route", path: `/local/${id}` },
+            }),
+          ),
+        threadId,
+      );
+      const savedResponse = page
+        .getByText("CI assistant response 1", { exact: true })
         .first();
-      await recent.waitFor({ timeout: 30_000 });
-      await recent.evaluate((element) => element.click());
+      try {
+        await savedResponse.waitFor({ timeout: 10_000 });
+      } catch {
+        await dismissDialogs(page);
+        const recent = page
+          .getByText("Create the saved all-in-one conversation.", {
+            exact: false,
+          })
+          .first();
+        await recent.waitFor({ timeout: 30_000 }).catch(async (cause) => {
+          throw new Error(
+            `Saved conversation unavailable. Desktop: ${(await page.locator("body").innerText()).slice(0, 1200)}. Browser: ${browserErrors.slice(-16).join(" | ")}. Runtime: ${failureLogs(name)}`,
+            { cause },
+          );
+        });
+        await recent.evaluate((element) => element.click());
+        await dismissDialogs(page);
+      }
+      await savedResponse.waitFor({ timeout: 60_000 });
       await dismissDialogs(page);
     }
-    await savedResponse.waitFor({ timeout: 60_000 });
-    await dismissDialogs(page);
+    await openSavedConversation(page);
 
     if (previousImage) {
       // Reuse the volume with a real legacy hash, project and conversation.
@@ -558,6 +585,7 @@ test(
     });
     assert.match(JSON.stringify(saved), /CI assistant response 1/);
     const resumedPage = await browser.newPage({ locale: "en-US" });
+    observeBrowser(resumedPage);
     await resumedPage.goto(`${base}thread/${threadId}`);
     await resumedPage
       .getByRole("heading", { name: "Sign in to Codex Web" })
@@ -567,34 +595,7 @@ test(
     await resumedPage.getByRole("button", { name: "Continue" }).click();
     await resumedPage.waitForURL(base);
     await resumedPage.goto(`${base}thread/${threadId}`);
-    await dismissDialogs(resumedPage);
-    await resumedPage.evaluate(
-      (id) =>
-        window.dispatchEvent(
-          new MessageEvent("message", {
-            data: { type: "navigate-to-route", path: `/local/${id}` },
-          }),
-        ),
-      threadId,
-    );
-    const resumedResponse = resumedPage
-      .getByText("CI assistant response 1", { exact: true })
-      .first();
-    try {
-      await resumedResponse.waitFor({ timeout: 10_000 });
-    } catch {
-      await dismissDialogs(resumedPage);
-      const recent = resumedPage
-        .getByText("Create the saved all-in-one conversation.", {
-          exact: false,
-        })
-        .first();
-      await recent.waitFor({ timeout: 30_000 });
-      await recent.evaluate((element) => element.click());
-      await dismissDialogs(resumedPage);
-    }
-    await resumedResponse.waitFor({ timeout: 60_000 });
-    await dismissDialogs(resumedPage);
+    await openSavedConversation(resumedPage);
     const composer = resumedPage
       .locator('[contenteditable="true"]:visible')
       .first();
