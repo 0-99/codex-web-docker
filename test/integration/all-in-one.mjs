@@ -77,6 +77,10 @@ test(
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "codex-all-in-one-"));
     await fs.chmod(root, 0o777);
     cleanup(async () => {
+      // The initializer takes ownership of the mounted directory. In a
+      // sticky /tmp only its owner (or root) can remove it, regardless of
+      // mode. Return the fixture to the runner without following symlinks
+      // or making the migrated account readable by other local users.
       docker([
         "run",
         "--rm",
@@ -90,7 +94,7 @@ test(
         "/bin/sh",
         image,
         "-ec",
-        "chmod -R 777 /cleanup",
+        `chmod 700 /cleanup && chown -Rh ${process.getuid()}:${process.getgid()} /cleanup && chmod -R u+rwX /cleanup`,
       ]);
       await fs.rm(root, { recursive: true, force: true });
     });
