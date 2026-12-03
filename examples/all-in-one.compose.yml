@@ -3,7 +3,10 @@
 services:
   codex:
     image: ${CODEX_ALL_IN_ONE_IMAGE:-0to99/codex-web-docker:all-in-one-edge}
-    init: false # The image already runs tini as PID 1.
+    # Start as root for volume setup and separate service users. To avoid
+    # root entirely set CODEX_WEB_RUN_AS=1000:1000 and CODEX_WEB_SHARED_UID=1.
+    user: "${CODEX_WEB_RUN_AS:-0:0}"
+    init: false # The entrypoint replaces itself with unprivileged tini.
     restart: unless-stopped
     security_opt:
       # Codex's inner bubblewrap sandbox needs these Docker exceptions. They

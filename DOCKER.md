@@ -444,6 +444,38 @@ The all-in-one installation records completed versions by area in
 can choose a persistent metadata directory with `CODEX_WEB_MIGRATIONS_DIR`.
 Keep a pre-upgrade backup for use with older images.
 
+### All-in-one process users
+
+The example Compose file supports two startup modes.
+
+| Mode | Compose environment | PID 1 and Web | CLI |
+| --- | --- | --- | --- |
+| Initialize as root (default) | Leave both variables unset | 1001 | 1000 |
+| Start directly without root | `CODEX_WEB_RUN_AS=1000:1000` and `CODEX_WEB_SHARED_UID=1` | 1000 | 1000 |
+
+Usually leave both unset. In the default mode the entrypoint replaces itself
+with unprivileged tini after setup. Each user supervises its own processes.
+Anonymous pipes coordinate shutdown across UIDs. Do not add Docker's
+`--init` or Compose `init: true`, which would leave an extra parent process.
+Docker still defaults to root for new `exec` commands and health probes in
+this mode. The built-in probe immediately switches to the CLI user.
+
+For a completely unprivileged start, put both settings in the Compose
+`.env` file or stack variables. Compose substitutes `CODEX_WEB_RUN_AS` into
+`user:` before creating the container. With plain Docker use
+`--user 1000:1000 -e CODEX_WEB_SHARED_UID=1`. The image never silently
+switches to a shared UID. Setting only `CODEX_WEB_SHARED_UID=1` retains
+root initialization and runs both services as UID 1000.
+
+A fresh named volume works directly. For an existing volume, stop the stack
+and back it up first. UID and GID 1000 must be able to create missing data
+directories and update CLI, workspace, Web, auth and migration files.
+After a split-user run, prepare ownership of the private Web directories
+(`web`, `auth`, `codex-web`) and their contents for UID 1000 on the host.
+Keep them private. An external key must remain readable by the selected Web
+UID. Keep the same key. Account migration still runs without root, but
+ownership cannot be repaired automatically.
+
 The all-in-one initializer starts as root to set ownership on new and existing
 mounts, then launches both services unprivileged. The CLI keeps UID 1000 and
 its home. The shared workspace uses group 1000. The `workspace-access` migration

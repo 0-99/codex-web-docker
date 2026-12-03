@@ -188,7 +188,7 @@ jobs:
           set -euo pipefail
           image=codex-web-all-in-one:smoke-${{ matrix.tag_suffix }}
           container=codex-all-in-one-smoke
-          trap 'docker rm -f "$container" >/dev/null 2>&1 || true; docker volume rm codex-all-data >/dev/null 2>&1 || true' EXIT
+          trap 'docker rm -f "$container" codex-no-root >/dev/null 2>&1 || true; docker volume rm codex-all-data >/dev/null 2>&1 || true' EXIT
           docker volume create codex-all-data >/dev/null
           docker run -d --name "$container" --network none \
             --security-opt seccomp=unconfined --security-opt systempaths=unconfined \
@@ -223,17 +223,37 @@ jobs:
               *) echo "$sandbox_result"; exit 1 ;;
             esac
           fi
-          # Explicit compatibility mode must also start with a single unprivileged UID.
-          docker run --rm --network none --user 1000:1000 -e CODEX_WEB_SHARED_UID=1 \
-            -e CODEX_WEB_AUTH_ENABLED=1 --entrypoint /bin/sh "$image" -ec '
-              /sbin/tini -- /opt/codex-web/docker/all-in-one-entrypoint.sh node src/server/main.js --host 127.0.0.1 --port 8214 &
-              service=$!
-              trap "kill $service 2>/dev/null || true" EXIT
-              for attempt in $(seq 1 60); do
-                if test -S /run/codex/app-server.sock && test -r /data/auth/credentials.enc && wget -qO- http://127.0.0.1:8214/__auth/setup | grep -q "Setup code"; then exit 0; fi
-                sleep 1
+          # Inspect inside the PID namespace so host UID remapping is irrelevant.
+          # A root docker exec would itself appear in the process sample.
+          check_users() {
+            docker exec --user 1000:1000 "$1" sh -ec '
+              test "$(awk "/^Uid:/ {print \$2}" /proc/1/status)" = "$1"
+              for status in /proc/[0-9]*/status; do
+                # Short-lived processes can disappear during enumeration.
+                if ids=$(awk "/^Uid:/ {print \$2, \$3, \$4, \$5}" "$status" 2>/dev/null); then
+                  case " $ids " in *" 0 "*) echo "Root UID in $status"; exit 1;; esac
+                fi
               done
-              exit 1'
+            ' sh "$2"
+          }
+          check_users "$container" 1001
+          # A graceful stop must finish before Docker resorts to SIGKILL.
+          docker stop -t 15 "$container" >/dev/null
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$container")" = 143
+
+          # Exercise the real entrypoint with no root initialization or extra init.
+          docker run -d --name codex-no-root --network none --user 1000:1000 \
+            -e CODEX_WEB_SHARED_UID=1 -e CODEX_WEB_AUTH_ENABLED=1 "$image"
+          for attempt in {1..60}; do
+            if docker exec codex-no-root sh -ec '
+              test -S /run/codex/app-server.sock && test -r /data/auth/credentials.enc &&
+              wget -qO- http://127.0.0.1:8214/__auth/setup | grep -q "Setup code"'; then break; fi
+            test "$attempt" -lt 60
+            sleep 1
+          done
+          check_users codex-no-root 1000
+          docker stop -t 15 codex-no-root >/dev/null
+          test "$(docker inspect -f '{{.State.ExitCode}}' codex-no-root)" = 143
           docker restart "$container" >/dev/null
           for attempt in {1..60}; do
             if docker exec "$container" /bin/sh -ec 'test -S /run/codex/app-server.sock && wget -Y off -q -O /dev/null http://127.0.0.1:8214/ && test "$(cat /home/node/Documents/Codex/.smoke)" = persisted'; then exit 0; fi

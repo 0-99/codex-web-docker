@@ -13,7 +13,12 @@ if [[ $(id -u) == 0 ]]; then
   run_cli=(su-exec node)
   run_web=(su-exec "$web_uid:1000")
 elif [[ $web_uid == 1000 && $(id -u) == 1000 ]]; then
-  mkdir -p /data/{cli,web,auth,workspace,codex-web}
+  for dir in /data/{cli,web,auth,workspace,codex-web}; do
+    if ! mkdir -p "$dir" || [[ ! -w $dir || ! -x $dir ]]; then
+      echo "UID 1000 needs write and search access to $dir. Prepare the volume before starting without root." >&2
+      exit 1
+    fi
+  done
 else
   echo "Split users require the image initializer. For a shared UID read the README before enabling CODEX_WEB_SHARED_UID=1." >&2
   exit 1
@@ -29,31 +34,17 @@ if [[ $web_uid != 1000 ]]; then
   fi
 fi
 
-socket=/run/codex/app-server.sock
-"${run_cli[@]}" rm -f "$socket"
+# Docker starts this script as PID 1. Replace it with unprivileged tini
+# after launching the CLI side. No privileged parent survives initialization.
+# Two anonymous pipes let each UID stop its own children on peer shutdown.
+# Save stdout for CLI logs because the coprocess uses stdout for its pipe.
 umask 0002
-(cd /workspace && exec "${run_cli[@]}" codex app-server --listen "unix://$socket") &
-children=($!)
-stop_children() {
-  trap - TERM INT EXIT
-  kill -TERM "${children[@]}" 2>/dev/null || true
-  wait "${children[@]}" 2>/dev/null || true
-}
-trap stop_children EXIT
-trap 'exit 143' TERM
-trap 'exit 130' INT
+supervisor="$helpers/all-in-one-service.sh"
+exec 5>&1
+coproc CLI { exec "${run_cli[@]}" bash "$supervisor" cli; }
 
 if [[ $web_uid != 1000 ]]; then
-  # The actual CLI daemon socket is private to UID 1000. Relay only that
-  # stream to the shared group, without opening a TCP listener or its home.
-  relay=/run/codex-web/app-server.sock
-  "${run_cli[@]}" rm -f "$relay"
-  "${run_cli[@]}" socat "UNIX-LISTEN:$relay,fork,mode=0660" "UNIX-CONNECT:$socket" &
-  children+=($!)
-  export CODEX_APP_SERVER_URL="unix://$relay"
+  export CODEX_APP_SERVER_URL=unix:///run/codex-web/app-server.sock
   export HOME=/home/codex-web CODEX_HOME=/data/web CODEX_WEB_USER_DATA_DIR=/data/web
 fi
-"${run_web[@]}" "$@" &
-children+=($!)
-wait -n "${children[@]}" || exit $?
-exit 1
+exec "${run_web[@]}" /sbin/tini -- bash "$supervisor" web "$@" <&"${CLI[0]}" >&"${CLI[1]}"

@@ -30,6 +30,11 @@ a browser frontend for codex desktop, running on a machine you control.
 > containers above remain the recommended deployment when process isolation
 > matters.
 >
+> The combined image starts as root for setup, then runs even PID 1 without
+> root privileges. To start without root at any point, set both
+> `CODEX_WEB_RUN_AS=1000:1000` and `CODEX_WEB_SHARED_UID=1` in the example
+> Compose environment. [Check volume permissions before switching](DOCKER.md#all-in-one-process-users).
+>
 > **Shared UID opt-in** — The all-in-one image uses separate Linux users by
 > default. Setting `CODEX_WEB_SHARED_UID=1` gives CLI commands access to the
 > Web account files. They can read or replace credentials, read the encryption

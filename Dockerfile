@@ -156,8 +156,8 @@ LABEL org.opencontainers.image.description="Codex Web and pinned Codex CLI in on
 
 USER root
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-  CMD ["/bin/sh", "-ec", "test -S /run/codex/app-server.sock && node -e \"fetch(new URL(process.env.CODEX_WEB_BASE_PATH||'/', 'http://127.0.0.1:8214'),{headers:{Accept:'text/html'}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
-ENTRYPOINT ["/sbin/tini", "--", "/opt/codex-web/docker/all-in-one-entrypoint.sh"]
+  CMD ["/opt/codex-web/docker/all-in-one-health.sh"]
+ENTRYPOINT ["/opt/codex-web/docker/all-in-one-entrypoint.sh"]
 CMD ["node", "src/server/main.js", "--host", "0.0.0.0", "--port", "8214"]
 
 # A plain `docker build .` must continue to produce only the Web frontend.
