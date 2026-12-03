@@ -1,275 +1,279 @@
-import {
-  createHash,
-  randomBytes,
-  scrypt as scryptCallback,
-  timingSafeEqual,
-} from "node:crypto";
-import fs from "node:fs/promises";
+import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
-import path from "node:path";
-import { promisify } from "node:util";
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { Secret, TOTP } from "otpauth";
+import QRCode from "qrcode";
 import { pathAtBase } from "./base-path";
+import { authPage } from "./auth-pages";
+import { openAuthStorage, type Credentials } from "./auth-storage";
+import { sessionStore, digest, type Connection } from "./auth-sessions";
 
-const scrypt = promisify(scryptCallback);
-const lifetimeMs = 12 * 60 * 60 * 1000;
-type Credentials = { username: string; salt: string; hash: string };
-
-function equal(left: string, right: string): boolean {
-  const a = createHash("sha256").update(left).digest();
-  const b = createHash("sha256").update(right).digest();
-  return timingSafeEqual(a, b);
+function equal(left: string, right: string) {
+  return timingSafeEqual(Buffer.from(digest(left)), Buffer.from(digest(right)));
 }
-
-function page(title: string, fields: string, action: string): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · Codex Web</title><style>body{font:16px system-ui;background:#f5f5f3;color:#20201e;min-height:100vh;display:grid;place-items:center;margin:0}main{background:white;padding:2rem;border-radius:16px;box-shadow:0 8px 35px #0001;width:min(380px,calc(100vw - 4rem))}h1{font-size:1.5rem}label{display:block;margin:1rem 0}input{box-sizing:border-box;width:100%;padding:.7rem;margin-top:.35rem;font:inherit}button{padding:.7rem 1rem;font:inherit;cursor:pointer}p{line-height:1.5}#error{color:#a20;min-height:1.5em}</style></head><body><main><h1>${title}</h1><p>Access to this Codex instance is protected.</p><form id="auth">${fields}<button type="submit">Continue</button><p id="error" role="alert"></p></form></main><script>document.getElementById('auth').addEventListener('submit',async e=>{e.preventDefault();const form=e.currentTarget;const data=Object.fromEntries(new FormData(form));const response=await fetch(${JSON.stringify(action)},{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});if(response.ok){location.replace(${JSON.stringify(action.replace(/__auth\/(setup|login)$/, ""))});return}document.getElementById('error').textContent=response.status===429?'Too many attempts. Try again later.':'Invalid details. Check your entries.'})</script></body></html>`;
+function hash(password: string, salt: string, workFactor = 5): Promise<Buffer> {
+  return new Promise((resolve, reject) =>
+    scrypt(
+      password,
+      Buffer.from(salt, "hex"),
+      64,
+      { N: 16384, r: 8, p: workFactor },
+      (error, key) => (error ? reject(error) : resolve(key)),
+    ),
+  );
 }
-
-function sameOrigin(request: FastifyRequest): boolean {
+async function matches(account: Credentials, password: unknown) {
+  if (typeof password !== "string" || password.length > 1024) return false;
+  // Legacy accounts used Node's default p=1. Upgrade only after full verification.
+  return timingSafeEqual(
+    await hash(password, account.salt, account.workFactor ?? 1),
+    Buffer.from(account.hash, "hex"),
+  );
+}
+function acceptedStep(secret: string, code: unknown, last: number) {
+  if (typeof code !== "string" || !/^\d{6}$/.test(code)) return undefined;
+  const timestamp = Date.now();
+  const delta = new TOTP({ secret }).validate({
+    token: code,
+    timestamp,
+    window: 1,
+  });
+  if (delta === null) return undefined;
+  const step = Math.floor(timestamp / 30000) + delta;
+  return step > last ? step : undefined;
+}
+function sameHost(request: IncomingMessage) {
   try {
-    return (
-      request.headers["sec-fetch-site"] !== "cross-site" &&
-      new URL(request.headers.origin ?? "").host === request.headers.host
-    );
+    return new URL(request.headers.origin ?? "").host === request.headers.host;
   } catch {
     return false;
   }
+}
+function reject(statusCode = 401): never {
+  throw Object.assign(new Error("Web authentication request rejected"), {
+    statusCode,
+  });
 }
 
 export async function installWebAuth(
   app: FastifyInstance,
   basePath: string,
-): Promise<(request: IncomingMessage) => boolean> {
+): Promise<(request: IncomingMessage, connection?: Connection) => boolean> {
   const enabled = process.env.CODEX_WEB_AUTH_ENABLED ?? "0";
   if (enabled === "0") return () => true;
-  if (enabled !== "1") throw new Error("CODEX_WEB_AUTH_ENABLED must be 0 or 1");
+  if (enabled !== "1") throw Error("CODEX_WEB_AUTH_ENABLED must be 0 or 1");
   const secure = process.env.CODEX_WEB_AUTH_COOKIE_SECURE ?? "0";
   if (secure !== "0" && secure !== "1")
-    throw new Error("CODEX_WEB_AUTH_COOKIE_SECURE must be 0 or 1");
-  const directory = process.env.CODEX_WEB_AUTH_DIR || "/data/auth";
-  const file = path.join(directory, "credentials.json");
-  let credentials: Credentials | undefined;
-  try {
-    const parsed: unknown = JSON.parse(await fs.readFile(file, "utf8"));
-    if (
-      !parsed ||
-      typeof parsed !== "object" ||
-      typeof (parsed as Credentials).username !== "string" ||
-      !/^[0-9a-f]{32}$/u.test((parsed as Credentials).salt) ||
-      !/^[0-9a-f]{128}$/u.test((parsed as Credentials).hash)
-    ) {
-      throw new Error("Invalid credentials file");
-    }
-    credentials = parsed as Credentials;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-  const setupCode = credentials
-    ? undefined
-    : randomBytes(24).toString("base64url");
-  if (setupCode) console.log(`[web-auth] First-run setup code: ${setupCode}`);
-  const setupPath = pathAtBase(basePath, "__auth/setup");
-  const loginPath = pathAtBase(basePath, "__auth/login");
-  const logoutPath = pathAtBase(basePath, "__auth/logout");
-  const logoutScriptPath = pathAtBase(basePath, "__auth/logout.js");
-  const cookieName = "codex_web_session";
-  const cookieAttributes = `Path=${basePath}; HttpOnly; SameSite=Lax${secure === "1" ? "; Secure" : ""}`;
-  const sessions = new Map<string, number>();
+    throw Error("CODEX_WEB_AUTH_COOKIE_SECURE must be 0 or 1");
+  const storage = await openAuthStorage();
+  let account = await storage.read();
+  const setupCode = account ? undefined : randomBytes(24).toString("base64url");
+  if (setupCode) console.log("[web-auth] First-run setup code: " + setupCode);
+  const prefix = pathAtBase(basePath, "__auth/");
+  const setup = prefix + "setup",
+    login = prefix + "login",
+    factor = prefix + "authenticator",
+    logout = prefix + "logout";
+  const sessions = sessionStore(basePath, secure === "1");
+  app.addHook("onClose", async () => sessions.clear());
   const failures = new Map<string, { count: number; until: number }>();
-  const sessionKey = (token: string) =>
-    createHash("sha256").update(token).digest("hex");
-  const authorized = (cookie: string | undefined) => {
-    const token = cookie
-      ?.split(";")
-      .map((part) => part.trim())
-      .find((part) => part.startsWith(`${cookieName}=`))
-      ?.slice(cookieName.length + 1);
-    if (!token || !/^[\w-]{43}$/u.test(token)) return false;
-    const key = sessionKey(token);
-    const expiry = sessions.get(key);
-    if (!expiry) return false;
-    if (expiry <= Date.now()) {
-      sessions.delete(key);
-      return false;
-    }
-    return true;
-  };
-  const attempt = (address: string) => {
+  function details(request: FastifyRequest) {
+    if (
+      !sameHost(request.raw) ||
+      request.headers["sec-fetch-site"] === "cross-site"
+    )
+      reject(403);
     const now = Date.now();
-    const entry = failures.get(address);
-    if (entry && entry.until > now && entry.count >= 5) return false;
-    failures.set(address, {
-      count: (entry?.until ?? 0) > now ? entry!.count + 1 : 1,
-      until: now + 60_000,
-    });
-    return true;
-  };
-  const issue = (reply: {
-    header: (name: string, value: string) => unknown;
-  }) => {
-    const token = randomBytes(32).toString("base64url");
-    sessions.set(sessionKey(token), Date.now() + lifetimeMs);
-    reply.header(
-      "Set-Cookie",
-      `${cookieName}=${token}; ${cookieAttributes}; Max-Age=${lifetimeMs / 1000}`,
-    );
-  };
-
+    for (const [address, entry] of failures)
+      if (entry.until <= now) failures.delete(address);
+    const count = failures.get(request.ip)?.count ?? 0;
+    if (count >= 5) reject(429);
+    failures.set(request.ip, { count: count + 1, until: now + 60000 });
+    return (request.body ?? {}) as Record<string, unknown>;
+  }
   app.addHook("onRequest", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
-    const pathname = new URL(request.url, "http://localhost").pathname;
-    if (pathname === setupPath || pathname === loginPath) return;
-    if (authorized(request.headers.cookie)) return;
+    const route = request.routeOptions.url;
+    if (route === setup || route === login) return;
+    if (sessions.find(request.headers.cookie)) {
+      if (route === pathAtBase(basePath, "__backend/status/events"))
+        sessions.bind(request.headers.cookie, reply.raw);
+      return;
+    }
     if (
       request.method === "GET" &&
-      (request.headers.accept ?? "").includes("text/html")
-    ) {
-      return reply.redirect(credentials ? loginPath : setupPath);
-    }
+      request.headers.accept?.includes("text/html")
+    )
+      return reply.redirect(account ? login : setup);
     return reply.code(401).send({ error: "Authentication required" });
   });
-  app.get(setupPath, async (_request, reply) => {
-    if (credentials) return reply.redirect(loginPath);
-    return reply
-      .type("text/html")
-      .send(
-        page(
-          "Set up Codex Web",
-          '<label>Setup code<input name="code" autocomplete="off" required></label><label>Username<input name="username" autocomplete="username" required></label><label>Password (at least 12 characters)<input type="password" name="password" autocomplete="new-password" minlength="12" required></label>',
-          setupPath,
-        ),
-      );
-  });
-  app.post(setupPath, async (request, reply) => {
-    if (credentials)
-      return reply.code(409).send({ error: "Already configured" });
-    if (!sameOrigin(request))
-      return reply.code(403).send({ error: "Same-origin request required" });
-    const address = request.ip;
-    if (!attempt(address))
-      return reply.code(429).send({ error: "Too many attempts" });
-    const body = request.body as Record<string, unknown> | null;
-    const code = body?.code;
-    const username = body?.username;
-    const password = body?.password;
+  app.get(setup, async (_, reply) =>
+    account
+      ? reply.redirect(login)
+      : reply.type("text/html").send(authPage("setup")),
+  );
+  app.post(setup, async (request, reply) => {
+    if (account) reject(409);
+    const { username, password, code } = details(request);
     if (
-      typeof code !== "string" ||
       !setupCode ||
+      typeof code !== "string" ||
       !equal(code, setupCode) ||
       typeof username !== "string" ||
-      username.length < 1 ||
+      !username.length ||
       username.length > 64 ||
       typeof password !== "string" ||
       password.length < 12 ||
       password.length > 1024
-    ) {
-      return reply.code(400).send({ error: "Invalid setup details" });
-    }
+    )
+      reject(400);
     const salt = randomBytes(16).toString("hex");
-    const hash = (
-      (await scrypt(password, Buffer.from(salt, "hex"), 64)) as Buffer
-    ).toString("hex");
-    const value: Credentials = { username, salt, hash };
-    await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-    const temporary = path.join(
-      directory,
-      `.credentials-${randomBytes(8).toString("hex")}`,
-    );
-    try {
-      await fs.writeFile(temporary, JSON.stringify(value), {
-        flag: "wx",
-        mode: 0o600,
-      });
-      await fs.link(temporary, file);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST")
-        return reply.code(409).send({ error: "Already configured" });
-      throw error;
-    } finally {
-      await fs.rm(temporary, { force: true });
-    }
-    credentials = value;
-    failures.delete(address);
-    issue(reply);
-    return reply.send({ ok: true });
-  });
-  app.get(loginPath, async (_request, reply) => {
-    if (!credentials) return reply.redirect(setupPath);
-    return reply
-      .type("text/html")
-      .send(
-        page(
-          "Sign in to Codex Web",
-          '<label>Username<input name="username" autocomplete="username" required></label><label>Password<input type="password" name="password" autocomplete="current-password" required></label>',
-          loginPath,
-        ),
-      );
-  });
-  app.post(loginPath, async (request, reply) => {
-    if (!credentials) return reply.code(409).send({ error: "Setup required" });
-    if (!sameOrigin(request))
-      return reply.code(403).send({ error: "Same-origin request required" });
-    const address = request.ip;
-    if (!attempt(address))
-      return reply.code(429).send({ error: "Too many attempts" });
-    const body = request.body as Record<string, unknown> | null;
-    const username = body?.username;
-    const password = body?.password;
-    if (typeof password !== "string" || password.length > 1024)
-      return reply.code(401).send({ error: "Invalid credentials" });
-    const candidate = (await scrypt(
-      password,
-      Buffer.from(credentials.salt, "hex"),
-      64,
-    )) as Buffer;
-    if (
-      typeof username !== "string" ||
-      !equal(username, credentials.username) ||
-      !timingSafeEqual(candidate, Buffer.from(credentials.hash, "hex"))
-    ) {
-      return reply.code(401).send({ error: "Invalid credentials" });
-    }
-    failures.delete(address);
-    issue(reply);
-    return reply.send({ ok: true });
-  });
-  app.post(logoutPath, async (request, reply) => {
-    if (!sameOrigin(request))
-      return reply.code(403).send({ error: "Same-origin request required" });
-    const token = request.headers.cookie
-      ?.split(";")
-      .map((part) => part.trim())
-      .find((part) => part.startsWith(`${cookieName}=`))
-      ?.slice(cookieName.length + 1);
-    if (token) sessions.delete(sessionKey(token));
-    reply.header(
-      "Set-Cookie",
-      `${cookieName}=; ${cookieAttributes}; Max-Age=0`,
-    );
-    return reply.send({ ok: true });
-  });
-  app.get(logoutScriptPath, async (_request, reply) =>
-    reply.type("text/javascript").send(`(() => {
-    const button = document.createElement("button");
-    button.textContent = navigator.language.startsWith("de") ? "Abmelden" : "Sign out";
-    button.setAttribute("aria-label", button.textContent);
-    button.style.cssText = "position:fixed;bottom:12px;right:12px;z-index:2147483647;padding:6px 10px;border:1px solid #888;border-radius:8px;background:#fff;color:#222;cursor:pointer;font:12px system-ui";
-    button.addEventListener("click", async () => {
-      const response = await fetch(${JSON.stringify(logoutPath)}, { method: "POST", credentials: "same-origin" });
-      if (response.ok) location.replace(${JSON.stringify(loginPath)});
+    account = await storage.update(async (current) => {
+      if (current) reject(409);
+      return {
+        username,
+        salt,
+        hash: (await hash(password, salt)).toString("hex"),
+        workFactor: 5,
+      };
     });
-    document.body.append(button);
-  })();`),
+    failures.delete(request.ip);
+    sessions.issue(reply);
+    return { ok: true };
+  });
+  app.get(login, async (_, reply) =>
+    account
+      ? reply.type("text/html").send(authPage("login", !!account.totp))
+      : reply.redirect(setup),
   );
-  return (request) => {
-    if (!authorized(request.headers.cookie)) return false;
-    try {
-      return Boolean(
-        request.headers.origin &&
-        new URL(request.headers.origin).host === request.headers.host,
-      );
-    } catch {
-      return false;
+  app.post(login, async (request, reply) => {
+    if (!account) reject(409);
+    const { username, password, otp } = details(request);
+    const verified = await storage.update(async (current) => {
+      if (
+        !current ||
+        typeof password !== "string" ||
+        !(await matches(current, password)) ||
+        typeof username !== "string" ||
+        !equal(username, current.username)
+      )
+        reject();
+      if (current.totp) {
+        const step = acceptedStep(
+          current.totp.secret,
+          otp,
+          current.totp.lastStep,
+        );
+        if (step !== undefined) current.totp.lastStep = step;
+        else {
+          const index =
+            typeof otp === "string"
+              ? current.totp.recovery.indexOf(digest(otp))
+              : -1;
+          if (index < 0) reject();
+          current.totp.recovery.splice(index, 1);
+        }
+      }
+      if (!current.workFactor) {
+        current.hash = (await hash(password, current.salt)).toString("hex");
+        current.workFactor = 5;
+      }
+      return current;
+    });
+    // A concurrent enrollment may have invalidated password-only sessions.
+    if (account.totp && !verified?.totp) reject();
+    account = verified;
+    failures.delete(request.ip);
+    sessions.issue(reply);
+    return { ok: true };
+  });
+  // An unconfirmed seed is short-lived, bound to this browser and never logged.
+  let pending: { id: string; secret: string; until: number } | undefined;
+  app.get(factor, async (_, reply) =>
+    account?.totp
+      ? reply.redirect(basePath)
+      : reply.type("text/html").send(authPage("authenticator")),
+  );
+  app.post(factor, async (request, reply) => {
+    const id = sessions.find(request.headers.cookie);
+    if (!id) reject();
+    const body = details(request);
+    if (body.action === "begin") {
+      if (!account || account.totp) reject(409);
+      if (!(await matches(account, body.password))) reject();
+      const generator = new TOTP({
+        issuer: "Codex Web",
+        label: account.username,
+        secret: new Secret({ size: 20 }),
+      });
+      const secret = generator.secret.base32;
+      pending = { id, secret, until: Date.now() + 300000 };
+      failures.delete(request.ip);
+      return { secret, qr: await QRCode.toDataURL(generator.toString()) };
     }
-  };
+    const enrollment = pending;
+    if (
+      body.action !== "confirm" ||
+      !enrollment ||
+      enrollment.id !== id ||
+      enrollment.until <= Date.now()
+    )
+      reject(400);
+    const lastStep = acceptedStep(enrollment.secret, body.code, -1);
+    if (lastStep === undefined) reject(400);
+    pending = undefined;
+    const recovery = Array.from({ length: 8 }, () =>
+      randomBytes(12).toString("hex"),
+    );
+    account = await storage.update(async (current) => {
+      if (!current || current.totp || !sessions.find(request.headers.cookie))
+        reject(409);
+      return {
+        ...current,
+        totp: {
+          secret: enrollment.secret,
+          lastStep,
+          recovery: recovery.map(digest),
+        },
+      };
+    });
+    sessions.clear();
+    sessions.issue(reply);
+    failures.delete(request.ip);
+    return { recovery };
+  });
+  app.post(logout, async (request, reply) => {
+    if (
+      !sameHost(request.raw) ||
+      request.headers["sec-fetch-site"] === "cross-site"
+    )
+      reject(403);
+    sessions.logout(request.headers.cookie, reply);
+    return { ok: true };
+  });
+  app.get(logout + ".js", async (_, reply) =>
+    reply.type("text/javascript").send(`(()=>{
+ const controls=document.createElement("div");
+ controls.style.cssText="position:fixed;bottom:12px;right:12px;z-index:2147483647;display:flex;gap:8px";
+ const german=navigator.language.startsWith("de");
+ function add(label,action){
+ const button=document.createElement("button");
+ button.textContent=label;
+ button.style.cssText="padding:6px 10px;border:1px solid #888;border-radius:8px;background:white;color:#222;cursor:pointer;font:12px system-ui";
+ button.onclick=action;
+ controls.append(button);
+ }
+ if(${!account?.totp})add(german?"Authenticator einrichten":"Enable authenticator",()=>location.assign(${JSON.stringify(factor)}));
+ add(german?"Abmelden":"Sign out",async()=>{
+ const response=await fetch(${JSON.stringify(logout)},{method:"POST"});
+ if(response.ok)location.replace(${JSON.stringify(login)});
+ });
+ document.body.append(controls);
+ })()`),
+  );
+  return (request, connection) =>
+    sameHost(request) &&
+    (connection
+      ? sessions.bind(request.headers.cookie, connection)
+      : !!sessions.find(request.headers.cookie));
 }

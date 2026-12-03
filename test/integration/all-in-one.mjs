@@ -163,43 +163,65 @@ test(
     const socketMounts = localBridge
       ? ["-v", `${socketDir}:/run/codex`, "-v", `${daemonDir}:${daemonDir}`]
       : [];
-    docker([
-      "run",
-      "-d",
-      "--name",
-      name,
-      "--pull=never",
-      "--network",
-      `container:${anchor}`,
-      "--security-opt",
-      "seccomp=unconfined",
-      "--security-opt",
-      "systempaths=unconfined",
-      "-v",
-      `${root}:/data`,
-      ...socketMounts,
-      "-e",
-      "CODEX_APP_SERVER_RETRY_DELAYS_MS=100",
-      "-e",
-      "CODEX_WEB_AUTH_ENABLED=1",
-      image,
-    ]);
+    const startImage = (ref) =>
+      docker([
+        "run",
+        "-d",
+        "--name",
+        name,
+        "--pull=never",
+        "--network",
+        `container:${anchor}`,
+        "--security-opt",
+        "seccomp=unconfined",
+        "--security-opt",
+        "systempaths=unconfined",
+        "-v",
+        `${root}:/data`,
+        ...socketMounts,
+        "-e",
+        "CODEX_APP_SERVER_RETRY_DELAYS_MS=100",
+        "-e",
+        "CODEX_WEB_AUTH_ENABLED=1",
+        ref,
+      ]);
+    const previousImage = process.env.CODEX_TEST_PREVIOUS_ALL_IN_ONE_IMAGE_REF;
+    startImage(previousImage || image);
     cleanup(() => docker(["rm", "-f", name]));
-    if (localBridge) {
-      docker([
-        "cp",
-        "test/integration/local-model-server.mjs",
-        `${name}:/tmp/local-model-server.mjs`,
-      ]);
-      docker(["exec", "-d", name, "node", "/tmp/local-model-server.mjs"]);
-    } else {
-      docker([
-        "cp",
-        "test/integration/socket-relay.mjs",
-        `${name}:/tmp/socket-relay.mjs`,
-      ]);
-      docker(["exec", "-d", name, "node", "/tmp/socket-relay.mjs"]);
-    }
+    const startFixture = () => {
+      if (localBridge) {
+        docker([
+          "cp",
+          "test/integration/local-model-server.mjs",
+          `${name}:/tmp/local-model-server.mjs`,
+        ]);
+        docker([
+          "exec",
+          "--user",
+          "1000:1000",
+          "-d",
+          name,
+          "node",
+          "/tmp/local-model-server.mjs",
+        ]);
+      } else {
+        docker([
+          "cp",
+          "test/integration/socket-relay.mjs",
+          `${name}:/tmp/socket-relay.mjs`,
+        ]);
+        docker([
+          "exec",
+          "--user",
+          "1000:1000",
+          "-d",
+          name,
+          "node",
+          "/tmp/socket-relay.mjs",
+        ]);
+      }
+    };
+    startFixture();
     const socketPath = path.join(socketDir, "app-server.sock");
     const base = `http://${process.env.CODEX_TEST_WEB_HOST || "127.0.0.1"}:8214/`;
     await until(
@@ -232,7 +254,7 @@ test(
       docker(["exec", name, "codex", "--version"]),
       "codex-cli 0.172.0",
     );
-    assert.equal(docker(["exec", name, "id", "-u"]), "1000");
+    assert.equal(docker(["exec", "--user", "node", name, "id", "-u"]), "1000");
     await until(
       async () => {
         try {
@@ -460,10 +482,23 @@ test(
     await savedResponse.waitFor({ timeout: 60_000 });
     await dismissDialogs(page);
 
-    docker(["restart", name]);
-    if (localBridge)
-      docker(["exec", "-d", name, "node", "/tmp/local-model-server.mjs"]);
-    else docker(["exec", "-d", name, "node", "/tmp/socket-relay.mjs"]);
+    if (previousImage) {
+      // Reuse the volume with a real legacy hash, project and conversation.
+      docker([
+        "exec",
+        "--user",
+        "node",
+        name,
+        "sh",
+        "-ec",
+        "umask 077 && echo saved > /workspace/upgrade.txt",
+      ]);
+      docker(["rm", "-f", name]);
+      startImage(image);
+    } else {
+      docker(["restart", name]);
+    }
+    startFixture();
     await until(
       async () => {
         try {
@@ -486,6 +521,36 @@ test(
       "combined runtime after restart",
       60_000,
     );
+    docker([
+      "exec",
+      "--user",
+      "1001:1000",
+      name,
+      "sh",
+      "-ec",
+      "test -r /data/auth/credentials.enc && test -r /data/auth/keys/auth.key && test ! -e /data/auth/credentials.json && test -S /run/codex-web/app-server.sock",
+    ]);
+    if (previousImage)
+      assert.equal(
+        docker([
+          "exec",
+          "--user",
+          "1001:1000",
+          name,
+          "cat",
+          "/workspace/upgrade.txt",
+        ]),
+        "saved",
+      );
+    docker([
+      "exec",
+      "--user",
+      "1000:1000",
+      name,
+      "sh",
+      "-ec",
+      "test ! -r /data/auth/credentials.enc && test ! -r /data/auth/keys/auth.key && test ! -w /data && test ! -w /data/codex-web && test ! -w /opt/codex-web/src/server/main.js",
+    ]);
     const resumed = await connect();
     const saved = await resumed.call("thread/read", {
       threadId,

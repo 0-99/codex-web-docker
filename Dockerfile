@@ -96,20 +96,20 @@ LABEL org.opencontainers.image.source="https://github.com/0-99/codex-web-docker"
 
 WORKDIR /opt/codex-web
 
-COPY --from=production-dependencies --chown=node:node /opt/codex-web/node_modules ./node_modules
-COPY --from=builder --chown=node:node /opt/codex-web/src/server ./src/server
-COPY --from=builder --chown=node:node /opt/codex-web/scratch/asar/package.json ./scratch/asar/package.json
-COPY --from=builder --chown=node:node /opt/codex-web/scratch/asar/.vite/build ./scratch/asar/.vite/build
-COPY --from=builder --chown=node:node /opt/codex-web/scratch/asar/native-menu-locales ./scratch/asar/native-menu-locales
-COPY --from=builder --chown=node:node /opt/codex-web/scratch/asar/webview ./scratch/asar/webview
-COPY --from=builder --chown=node:node --chmod=0555 /opt/codex-web/docker ./docker
+COPY --from=production-dependencies /opt/codex-web/node_modules ./node_modules
+COPY --from=builder /opt/codex-web/src/server ./src/server
+COPY --from=builder /opt/codex-web/scratch/asar/package.json ./scratch/asar/package.json
+COPY --from=builder /opt/codex-web/scratch/asar/.vite/build ./scratch/asar/.vite/build
+COPY --from=builder /opt/codex-web/scratch/asar/native-menu-locales ./scratch/asar/native-menu-locales
+COPY --from=builder /opt/codex-web/scratch/asar/webview ./scratch/asar/webview
+COPY --from=builder --chmod=0555 /opt/codex-web/docker ./docker
 
 USER node
 
 EXPOSE 8214
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD ["node", "-e", "fetch(new URL(process.env.CODEX_WEB_BASE_PATH||'/', 'http://127.0.0.1:8214')).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+  CMD ["node", "-e", "fetch(new URL(process.env.CODEX_WEB_BASE_PATH||'/', 'http://127.0.0.1:8214'),{headers:{Accept:'text/html'}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
 
 CMD ["node", "src/server/main.js", "--host", "0.0.0.0", "--port", "8214"]
 
@@ -122,7 +122,7 @@ FROM runtime AS all-in-one
 USER root
 RUN --mount=type=secret,id=proxy_ca \
     if [ -s /run/secrets/proxy_ca ]; then export SSL_CERT_FILE=/run/secrets/proxy_ca; fi; \
-    apk add --no-cache bash bubblewrap ca-certificates git openssh-client ripgrep tini \
+    apk add --no-cache su-exec socat bash bubblewrap ca-certificates git openssh-client ripgrep tini \
     && mkdir -p /data/cli /data/web /data/workspace /data/auth /home/node/Documents /run/codex \
     && rmdir /home/node/.codex \
     && ln -s /data/cli /home/node/.codex-cli \
@@ -130,24 +130,31 @@ RUN --mount=type=secret,id=proxy_ca \
     && ln -s /data/workspace /workspace \
     && ln -s /data/workspace /home/node/Documents/Codex \
     && chown -R node:node /data /run/codex \
-    && chmod 0700 /data/auth
+    && chmod 0700 /data/auth \
+    && adduser -D -u 1001 -G node codex-web \
+    && mkdir -p /home/codex-web/Documents /data/codex-web \
+    && ln -s /data/web /home/codex-web/.codex \
+    && ln -s /data/workspace /home/codex-web/Documents/Codex \
+    && chown node:node /data/codex-web
 
 COPY --from=cli /usr/local/bin/codex /usr/local/bin/codex
 COPY --from=cli /usr/local/bin/codex-code-mode-host /usr/local/bin/codex-code-mode-host
 COPY --from=cli /usr/local/bin/codex-bootstrap /usr/local/bin/codex-bootstrap
+COPY --chmod=0555 docker/all-in-one-cli.sh /opt/cli-bin/codex
+COPY --chmod=0555 docker/all-in-one-cli.sh /opt/cli-bin/codex-bootstrap
 COPY --chmod=0555 docker/all-in-one-entrypoint.sh /opt/codex-web/docker/all-in-one-entrypoint.sh
 
 ARG CODEX_CLI_VERSION=0.172.0
 RUN test "$(codex --version)" = "codex-cli ${CODEX_CLI_VERSION}"
 
-ENV CODEX_HOME=/home/node/.codex-cli \
+ENV PATH="/opt/cli-bin:${PATH}" CODEX_ALL_IN_ONE=1 CODEX_WEB_MIGRATIONS_DIR=/data/codex-web CODEX_HOME=/home/node/.codex-cli \
     CODEX_APP_SERVER_URL=unix:///run/codex/app-server.sock \
     CODEX_WEB_AUTH_DIR=/data/auth
 
 LABEL org.opencontainers.image.description="Codex Web and pinned Codex CLI in one container" \
       org.opencontainers.image.codex-cli-version="${CODEX_CLI_VERSION}"
 
-USER node
+USER root
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
   CMD ["/bin/sh", "-ec", "test -S /run/codex/app-server.sock && node -e \"fetch(new URL(process.env.CODEX_WEB_BASE_PATH||'/', 'http://127.0.0.1:8214'),{headers:{Accept:'text/html'}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
 ENTRYPOINT ["/sbin/tini", "--", "/opt/codex-web/docker/all-in-one-entrypoint.sh"]

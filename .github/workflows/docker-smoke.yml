@@ -200,11 +200,22 @@ jobs:
             test "$(docker inspect --format '{{.State.Running}}' "$container")" = true
             sleep 1
           done
-          docker exec "$container" /bin/sh -ec 'test "$(id -u)" = 1000; test -w "$CODEX_HOME"; test -w "$CODEX_WEB_USER_DATA_DIR"; test -w /data/auth; test "$(readlink /workspace)" = /data/workspace; test "$(readlink /home/node/Documents/Codex)" = /data/workspace; echo persisted > /workspace/.smoke; test "$(cat /home/node/Documents/Codex/.smoke)" = persisted'
+          docker exec --user node "$container" sh -ec '
+            test -w "$CODEX_HOME"
+            test ! -r /data/auth
+            test ! -w /data
+            test "$(readlink /workspace)" = /data/workspace
+            echo persisted > /workspace/.smoke
+            test "$(cat /home/node/Documents/Codex/.smoke)" = persisted'
+          docker exec --user codex-web "$container" sh -ec '
+            test -w /data/auth
+            test ! -r /data/cli
+            test -S /run/codex-web/app-server.sock
+            test "$(cat /workspace/.smoke)" = persisted'
           # GitHub's shared runner may deny unprivileged user/mount namespaces
           # even when Docker permits the syscalls. Keep host-policy failures
           # visible without treating them as an image regression.
-          if ! sandbox_result=$(docker exec "$container" bwrap --unshare-user --unshare-pid --ro-bind / / --proc /proc --dev /dev \
+          if ! sandbox_result=$(docker exec --user node "$container" bwrap --unshare-user --unshare-pid --ro-bind / / --proc /proc --dev /dev \
             /bin/sh -ec 'test -r /workspace/.smoke' 2>&1); then
             case "$sandbox_result" in
               *'Failed to make / slave: Permission denied'*|*'Creating new namespace failed, likely because the kernel does not support user namespaces.'*)
@@ -212,6 +223,17 @@ jobs:
               *) echo "$sandbox_result"; exit 1 ;;
             esac
           fi
+          # Explicit compatibility mode must also start with a single unprivileged UID.
+          docker run --rm --network none --user 1000:1000 -e CODEX_WEB_SHARED_UID=1 \
+            -e CODEX_WEB_AUTH_ENABLED=1 --entrypoint /bin/sh "$image" -ec '
+              /sbin/tini -- /opt/codex-web/docker/all-in-one-entrypoint.sh node src/server/main.js --host 127.0.0.1 --port 8214 &
+              service=$!
+              trap "kill $service 2>/dev/null || true" EXIT
+              for attempt in $(seq 1 60); do
+                if test -S /run/codex/app-server.sock && test -r /data/auth/credentials.enc && wget -qO- http://127.0.0.1:8214/__auth/setup | grep -q "Setup code"; then exit 0; fi
+                sleep 1
+              done
+              exit 1'
           docker restart "$container" >/dev/null
           for attempt in {1..60}; do
             if docker exec "$container" /bin/sh -ec 'test -S /run/codex/app-server.sock && wget -Y off -q -O /dev/null http://127.0.0.1:8214/ && test "$(cat /home/node/Documents/Codex/.smoke)" = persisted'; then exit 0; fi

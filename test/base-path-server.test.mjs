@@ -1,3 +1,9 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { once } from "node:events";
+import { scryptSync } from "node:crypto";
+import { openAuthStorage } from "../src/server/auth-storage.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -81,3 +87,66 @@ test("keeps serving the application at the root by default", async (t) => {
   assert.equal(response.status, 200);
   assert.match(await response.text(), /<base href="\/" \/>/);
 });
+
+test(
+  "logout closes every IPC tab of this session and preserves a separate login",
+  { timeout: 10000 },
+  async (t) => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "web-ipc-"));
+    const previous = { ...process.env };
+    process.env.CODEX_WEB_AUTH_ENABLED = "1";
+    process.env.CODEX_WEB_AUTH_DIR = path.join(directory, "auth");
+    process.env.CODEX_WEB_MIGRATIONS_DIR = path.join(directory, "metadata");
+    t.after(async () => {
+      for (const name of [
+        "CODEX_WEB_AUTH_ENABLED",
+        "CODEX_WEB_AUTH_DIR",
+        "CODEX_WEB_MIGRATIONS_DIR",
+      ]) {
+        if (previous[name] === undefined) delete process.env[name];
+        else process.env[name] = previous[name];
+      }
+      await fs.rm(directory, { recursive: true, force: true });
+    });
+    const password = "fixture-password";
+    const salt = Buffer.alloc(16);
+    const storage = await openAuthStorage();
+    await storage.update(async () => ({
+      username: "test",
+      salt: salt.toString("hex"),
+      hash: scryptSync(password, salt, 64).toString("hex"),
+    }));
+    const origin = await startServer(t, "/ipc/");
+    async function login() {
+      const response = await fetch(origin + "/ipc/__auth/login", {
+        method: "POST",
+        headers: { Origin: origin, "Content-Type": "application/json" },
+        body: JSON.stringify({ username: "test", password }),
+      });
+      assert.equal(response.status, 200);
+      return response.headers.get("set-cookie").split(";")[0];
+    }
+    const first = await login();
+    const other = await login();
+    const tabs = [first, first, other].map(
+      (cookie) =>
+        new WebSocket(origin.replace(/^http/, "ws") + "/ipc/__backend/ipc", {
+          origin,
+          headers: { Cookie: cookie },
+        }),
+    );
+    t.after(() => tabs.forEach((tab) => tab.terminate()));
+    await Promise.all(tabs.map((tab) => once(tab, "open")));
+    const closed = Promise.all(
+      tabs.slice(0, 2).map((tab) => once(tab, "close")),
+    );
+    const response = await fetch(origin + "/ipc/__auth/logout", {
+      method: "POST",
+      headers: { Origin: origin, Cookie: first },
+    });
+    assert.equal(response.status, 200);
+    await closed;
+    assert.equal(tabs[2].readyState, WebSocket.OPEN);
+    tabs[2].terminate();
+  },
+);

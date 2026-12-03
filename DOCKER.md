@@ -324,7 +324,7 @@ replace the variable name with the one your MCP server expects and configure
 the server separately. Passing the variable alone does not configure MCP. `host.docker.internal`
 provides host-service access through Docker's host gateway.
 
-There is deliberately no authentication inside this image. Anyone who can
+The built-in Web login is disabled by default. Anyone who can
 reach the UI can operate the connected Codex instance with that instance's
 permissions. Keep the app-server private and place an authentication layer or
 VPN in front of the web UI before exposing it beyond a trusted network.
@@ -378,12 +378,10 @@ containers so the symlink resolves.
 ## All-in-one image
 
 The optional image combines this Web build with the **same pinned CLI version**
-as the default Compose app-server (`0.172.0` at this revision). Both processes
-run as UID 1000 in one container and communicate over a private Unix socket;
+as the default Compose app-server (`0.172.0` at this revision). The CLI runs as UID 1000 and the Web process as UID 1001. A local Unix socket relay connects the Web user to the CLI;
 the CLI's protected socket target remains in the same container, so it needs no
 shared socket volume. The app-server does not expose a network port. One
-persistent volume at `/data` contains `cli/` (CLI login/history), `web/` (Web
-state), `workspace/` and `auth/`. The image maps `/workspace` and
+persistent volume at `/data` contains `cli/` (CLI login/history), `web/` (Web state), `workspace/`, `auth/` and `codex-web/` (installation migrations). The image maps `/workspace` and
 `/home/node/Documents/Codex` to the same `workspace/` directory. The image includes
 `codex`, `codex-code-mode-host`, `codex-bootstrap`, Bubblewrap, Git, SSH and
 Ripgrep. It supports `linux/amd64` and `linux/arm64`.
@@ -410,26 +408,63 @@ then start the container. If no Web account exists, the Web URL opens a setup
 form instead of Codex. Read the one-time setup code with
 `docker compose -f examples/all-in-one.compose.yml logs codex` and enter it with
 a username and a password of at least 12 characters. The code changes on each
-restart until setup is complete. Credentials are stored as a salted password
-hash in `/data/auth/credentials.json`, never as a plaintext environment
-variable. This file persists in the same data volume. The CLI and Web process
-share UID 1000, so the CLI can read the hash; this login protects against
-access through the network, not against code already running in the container.
+restart until setup is complete. The Web login covers static assets, APIs, uploads and the IPC WebSocket.
+A successful login issues a 12-hour HttpOnly, SameSite=Lax session. Sign-out
+and expiry close that session's WebSockets and status streams. A restart
+invalidates all sessions. Set `CODEX_WEB_AUTH_COOKIE_SECURE=1` for browser-facing
+HTTPS, forward the original Host header and allow WebSocket upgrades.
 
-The login protects static assets, API requests, uploads and the IPC WebSocket.
-Sessions last up to 12 hours, are cleared by a container restart, and use an
-HttpOnly, SameSite cookie. The Web UI includes **Sign out**. Set
-`CODEX_WEB_AUTH_COOKIE_SECURE=1` when the browser uses an HTTPS reverse proxy;
-leave it at `0` only for loopback HTTP or an encrypted VPN. Forward the original
-Host header and allow WebSocket upgrades. The login does not encrypt HTTP
-traffic: use HTTPS or a VPN before exposing the port on a network. The sample
-Compose file binds the port to loopback.
+After signing in, choose **Enable authenticator**, re-enter the account password,
+scan the QR code in a TOTP app and confirm a code. Save the displayed single-use
+recovery codes separately. Future logins require the password and an authenticator
+or recovery code. Enrollment signs out other sessions. Existing accounts keep
+their password and enroll voluntarily.
 
-To temporarily turn off the login, set `CODEX_WEB_AUTH_ENABLED=0` and recreate
-the container; the stored account remains. To reset a forgotten password, run
+#### Account storage and upgrades
+
+The Web process stores the salted scrypt hash, optional TOTP secret and recovery
+code hashes in `credentials.enc` (AES-256-GCM). By default it generates a
+32-byte binary key at `keys/auth.key` under `CODEX_WEB_AUTH_DIR` (default
+`/data/auth`). A backup of this directory includes the key. The two-container
+example places its account under the persistent Web home. Keep any previously
+configured auth path and volume when updating an existing deployment.
+
+To protect a copied data volume, mount a separate key file read-only, set
+`CODEX_WEB_AUTH_KEY_FILE` to its absolute container path, and back it up separately.
+For a new installation, generate 32 random bytes with `openssl rand -out auth.key 32`
+in a private directory. For an existing installation, move the **existing key**
+while stopped. In split mode the Web UID needs read access and the CLI UID must
+have no access (for a normal Linux bind mount use owner 1001 and mode 0400).
+A missing or incorrect configured key stops login initialization.
+
+The first startup with Web login enabled migrates the existing `credentials.json`.
+It reads back and verifies the encrypted file before removing the old copy.
+The all-in-one installation records completed versions by area in
+`/data/codex-web/migrations.json`, including `web-auth`. Standalone Web deployments
+can choose a persistent metadata directory with `CODEX_WEB_MIGRATIONS_DIR`.
+Keep a pre-upgrade backup for use with older images.
+
+The all-in-one initializer starts as root to set ownership on new and existing
+mounts, then launches both services unprivileged. The CLI keeps UID 1000 and
+its home. The shared workspace uses group 1000. The `workspace-access` migration
+copies existing owner permissions to that group on ordinary CLI-owned workspace
+files and directories. Web state, credentials and migration metadata belong
+to the Web user. Bind mounts must support Linux ownership changes. The initializer
+makes the top-level `/data` directory root-owned. For an unprivileged console use
+`docker compose exec --user node codex sh`. The usual `codex` and `codex-bootstrap`
+commands automatically run as the CLI user.
+
+**Shared UID opt-in** — `CODEX_WEB_SHARED_UID=1` runs both services as UID 1000.
+CLI commands can read and replace Web credentials, access any key readable by
+the Web process and generate TOTP codes. This also applies to separately mounted
+keys. Deployments explicitly forcing Docker user 1000 require this option and
+writable data directories.
+
+To temporarily turn off login, set `CODEX_WEB_AUTH_ENABLED=0` and recreate the
+container. To reset the Web account including TOTP enrollment, run
 `docker compose -f examples/all-in-one.compose.yml exec codex node /opt/codex-web/docker/web-auth-reset.mjs reset`,
-then restart the container and use its new setup code. If the container cannot
-start, use `docker compose -f examples/all-in-one.compose.yml run --rm --entrypoint node codex /opt/codex-web/docker/web-auth-reset.mjs reset` instead.
+then restart and use the new setup code. Offline recovery with a valid key also
+supports `run --rm --entrypoint node codex /opt/codex-web/docker/web-auth-reset.mjs reset`.
 
 ### Moving from the earlier three-volume example
 

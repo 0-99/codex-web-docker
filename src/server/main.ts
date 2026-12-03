@@ -23,6 +23,7 @@ import {
   pathAtBase,
 } from "./base-path";
 import { installWebRuntime } from "./web-runtime";
+import { installFilePreviews } from "./file-preview";
 import { installWebAuth } from "./web-auth";
 import { verifyLegacyWorkspaceRoute } from "./workspace-routing";
 import { normalizeLanguages, withBrowserLanguages } from "./electron/locale";
@@ -472,6 +473,12 @@ export async function startIpcBridgeServer(
     path.join(os.tmpdir(), "codex-web-uploads-"),
   );
 
+  // mkdtemp is owner-only. The separate all-in-one CLI needs traversal
+  // and read access to browser attachments referenced by their local path.
+  const shareUploads = process.env.CODEX_ALL_IN_ONE === "1" &&
+    process.env.CODEX_WEB_SHARED_UID !== "1";
+  if (shareUploads) await fs.chmod(uploadRoot, 0o750);
+
   app.post(uploadPath, async (request, reply) => {
     if (!request.isMultipart()) {
       return reply.code(400).send({ error: "expected multipart upload body" });
@@ -484,7 +491,9 @@ export async function startIpcBridgeServer(
 
           const uploadedPath = path.join(uploadRoot, randomUUID());
 
-          await fs.writeFile(uploadedPath, await part.toBuffer());
+          await fs.writeFile(uploadedPath, await part.toBuffer(), {
+              mode: shareUploads ? 0o640 : 0o666,
+            });
 
           yield {
             label,
@@ -498,11 +507,7 @@ export async function startIpcBridgeServer(
     return reply.send({ files });
   });
 
-  await app.register(fastifyStatic, {
-    root: "/",
-    prefix: fileSystemPrefix,
-    decorateReply: false,
-  });
+  installFilePreviews(app, fileSystemPrefix);
 
   await app.register(fastifyStatic, {
     root: webviewRoot,
@@ -544,7 +549,7 @@ export async function startIpcBridgeServer(
       socket.destroy();
       return;
     }
-    if (!allowWebSocket(request)) {
+    if (!allowWebSocket(request, socket)) {
       socket.end(
         "HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
       );

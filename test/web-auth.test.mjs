@@ -1,3 +1,6 @@
+import { TOTP } from "otpauth";
+import { PassThrough } from "node:stream";
+import { sessionStore } from "../src/server/auth-sessions.js";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -13,7 +16,7 @@ test("first-run setup and login protect HTTP and IPC across restarts", async (t)
     directory: process.env.CODEX_WEB_AUTH_DIR,
   };
   process.env.CODEX_WEB_AUTH_ENABLED = "1";
-  process.env.CODEX_WEB_AUTH_DIR = directory;
+  process.env.CODEX_WEB_AUTH_DIR = path.join(directory, "auth");
   t.after(async () => {
     if (previous.enabled === undefined)
       delete process.env.CODEX_WEB_AUTH_ENABLED;
@@ -103,18 +106,27 @@ test("first-run setup and login protect HTTP and IPC across restarts", async (t)
     false,
   );
   assert.equal(
-    (await fs.stat(path.join(directory, "credentials.json"))).mode & 0o777,
+    (await fs.stat(path.join(directory, "auth", "credentials.enc"))).mode &
+      0o777,
     0o600,
   );
   assert.doesNotMatch(
-    await fs.readFile(path.join(directory, "credentials.json"), "utf8"),
+    await fs.readFile(path.join(directory, "auth", "credentials.enc"), "utf8"),
     /very-long-password/u,
+  );
+  const tab = new PassThrough();
+  assert.ok(
+    allowWebSocket(
+      { headers: { host: new URL(origin).host, origin, cookie } },
+      tab,
+    ),
   );
   assert.equal((await post("__auth/logout", {}, cookie)).status, 200);
   assert.equal(
     (await get("__backend/status", { headers: { Cookie: cookie } })).status,
     401,
   );
+  assert.ok(tab.destroyed);
   await app.close();
   ({ app, origin, allowWebSocket } = await start());
   const restartedBase = `${origin}/codex/`;
@@ -150,4 +162,52 @@ test("first-run setup and login protect HTTP and IPC across restarts", async (t)
     }),
     true,
   );
+  const submit = (route, body) =>
+    fetch(restartedBase + "__auth/" + route, {
+      method: "POST",
+      headers: {
+        Origin: origin,
+        Cookie: newCookie,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  const startFactor = await submit("authenticator", {
+    action: "begin",
+    password: "very-long-password",
+  });
+  const { qr, secret } = await startFactor.json();
+  assert.match(qr, /^data:image\/png/);
+  const generator = new TOTP({ secret });
+  const verification = generator.generate();
+  const confirmed = await submit("authenticator", {
+    action: "confirm",
+    code: verification,
+  });
+  assert.equal(confirmed.status, 200);
+  const { recovery } = await confirmed.json();
+  const signIn = (otp) =>
+    submit("login", { username: "admin", password: "very-long-password", otp });
+  assert.equal((await signIn()).status, 401);
+  assert.equal((await signIn(verification)).status, 401);
+  const next = generator.generate({ timestamp: Date.now() + 30000 });
+  const attempts = await Promise.all([signIn(next), signIn(next)]);
+  assert.deepEqual(attempts.map((r) => r.status).sort(), [200, 401]);
+  assert.equal((await signIn(recovery[0])).status, 200);
+  assert.equal((await signIn(recovery[0])).status, 401);
+});
+test("session expiry closes active streams", async () => {
+  const sessions = sessionStore("/", true, 60);
+  let cookie;
+  sessions.issue({
+    header(_, value) {
+      cookie = value.split(";")[0];
+      assert.match(value, /HttpOnly; SameSite=Lax; Secure/);
+    },
+  });
+  const tab = new PassThrough();
+  assert.ok(sessions.bind(cookie, tab));
+  await new Promise((resolve) => setTimeout(resolve, 90));
+  assert.ok(tab.destroyed);
+  assert.equal(sessions.find(cookie), undefined);
 });

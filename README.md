@@ -29,6 +29,12 @@ a browser frontend for codex desktop, running on a machine you control.
 > volume, and offers an optional Web login with browser-based setup. The separate
 > containers above remain the recommended deployment when process isolation
 > matters.
+>
+> **Shared UID opt-in** — The all-in-one image uses separate Linux users by
+> default. Setting `CODEX_WEB_SHARED_UID=1` gives CLI commands access to the
+> Web account files. They can read or replace credentials, read the encryption
+> key (including a separately mounted key), and generate authenticator codes
+> for an enrolled account. See [Web login, keys and upgrades](DOCKER.md#optional-web-login).
 
 https://github.com/user-attachments/assets/0a33cbd8-741c-412c-9e75-46dfe9324596
 
@@ -117,9 +123,7 @@ run `codex-web` only on trusted networks. treat anyone who can reach the
 `codex-web` server as someone who can operate codex on the host machine as the
 same user running the server.
 
-if you need authn or authz, implement it outside of `codex-web`: proxy it through
-wireguard, tailscale, or an ssh tunnel and put an authentication gateway or
-reverse proxy in front.
+Enable the optional Web login for a single account. For additional access controls, put an authentication gateway in front or restrict access through WireGuard, Tailscale or an SSH tunnel.
 
 someone with access to the web ui may be able to:
 
