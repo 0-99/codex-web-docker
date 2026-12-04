@@ -431,9 +431,16 @@ configured auth path and volume when updating an existing deployment.
 
 To protect a copied data volume, mount a separate key file read-only, set
 `CODEX_WEB_AUTH_KEY_FILE` to its absolute container path, and back it up separately.
-For a new installation, generate 32 random bytes with `openssl rand -out auth.key 32`
-in a private directory. For an existing installation, move the **existing key**
-while stopped. In split mode the Web UID needs read access and the CLI UID must
+No manual key generation is needed in the default configuration. On first
+initialization with Web login enabled, the application creates the key automatically
+and reuses it on subsequent starts.
+
+Only when preparing a separate read-only key mount for a new installation, generate
+32 random bytes with `openssl rand -out auth.key 32` in a private directory before
+starting the container. Alternatively, let the application generate its default key
+first, stop the container, then move that key to the separate mount. For an existing
+installation, always move the **existing key** while stopped. Generating a replacement
+key would prevent decryption of the existing account. In split mode the Web UID needs read access and the CLI UID must
 have no access (for a normal Linux bind mount use owner 1001 and mode 0400).
 A missing or incorrect configured key stops login initialization.
 
