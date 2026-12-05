@@ -251,25 +251,36 @@ export async function installWebAuth(
     sessions.logout(request.headers.cookie, reply);
     return { ok: true };
   });
-  app.get(logout + ".js", async (_, reply) =>
-    reply.type("text/javascript").send(`(()=>{
- const controls=document.createElement("div");
- controls.style.cssText="position:fixed;bottom:12px;right:12px;z-index:2147483647;display:flex;gap:8px";
- const german=navigator.language.startsWith("de");
- function add(label,action){
- const button=document.createElement("button");
- button.textContent=label;
- button.style.cssText="padding:6px 10px;border:1px solid #888;border-radius:8px;background:white;color:#222;cursor:pointer;font:12px system-ui";
- button.onclick=action;
- controls.append(button);
- }
- if(${!account?.totp})add(german?"Authenticator einrichten":"Enable authenticator",()=>location.assign(${JSON.stringify(factor)}));
- add(german?"Abmelden":"Sign out",async()=>{
- const response=await fetch(${JSON.stringify(logout)},{method:"POST"});
- if(response.ok)location.replace(${JSON.stringify(login)});
- });
- document.body.append(controls);
- })()`),
+  // The Desktop profile menu has its own ChatGPT logout. Supply separate
+  // Web actions only to authenticated pages, using the configured base path.
+  app.get(prefix + "menu.js", async (_, reply) =>
+    reply.type("text/javascript").send(`(() => {
+      const german = navigator.language.startsWith("de");
+      const actions = [];
+      if (${!account?.totp}) actions.push({
+        id: "enroll",
+        label: german ? "Authenticator einrichten" : "Enable authenticator",
+        run: () => location.assign(${JSON.stringify(factor)})
+      });
+      actions.push({
+        id: "logout",
+        label: german ? "Von Codex Web abmelden" : "Sign out of Codex Web",
+        async run() {
+          try {
+            const response = await fetch(${JSON.stringify(logout)}, {method: "POST"});
+            if (response.ok || response.status === 401) {
+              location.replace(${JSON.stringify(login)});
+              return;
+            }
+          } catch {
+            // Keep the current page open when the server cannot confirm logout.
+          }
+          alert(german ? "Abmeldung fehlgeschlagen. Bitte erneut versuchen." :
+            "Could not sign out. Please try again.");
+        }
+      });
+      window.__CODEX_WEB_AUTH_ACTIONS__ = actions;
+    })()`),
   );
   return (request, connection) =>
     sameHost(request) &&

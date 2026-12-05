@@ -37,7 +37,7 @@ test(
     app.get("/nested/", (_, reply) =>
       reply
         .type("text/html")
-        .send('<body><script src="__auth/logout.js"></script></body>'),
+        .send('<body><script src="__auth/menu.js"></script></body>'),
     );
     const origin = await app.listen({ host: "127.0.0.1", port: 0 });
     browser = await chromium.launch({
@@ -50,9 +50,20 @@ test(
     await page.getByLabel("Username").fill("test");
     await page.getByLabel("Password").fill("example-password");
     await page.getByText("Continue").click();
-    await page
-      .getByRole("button", { name: "Enable authenticator", exact: true })
-      .click();
+    // This fixture exercises the server actions below a subpath. The combined
+    // image test clicks the actual Desktop profile menu.
+    const actions = () =>
+      page.evaluate(() => window.__CODEX_WEB_AUTH_ACTIONS__.map((a) => a.id));
+    const invoke = (id) =>
+      page.evaluate(
+        (id) =>
+          window.__CODEX_WEB_AUTH_ACTIONS__.find((a) => a.id === id).run(),
+        id,
+      );
+    await page.waitForURL(origin + "/nested/");
+    await page.waitForFunction(() => window.__CODEX_WEB_AUTH_ACTIONS__);
+    assert.deepEqual(await actions(), ["enroll", "logout"]);
+    await invoke("enroll");
     await page.getByLabel("Current password").fill("example-password");
     await page.getByText("Continue").click();
     await page.getByLabel("Verification code").waitFor();
@@ -71,11 +82,16 @@ test(
     const recovery = (await page.locator("pre").innerText()).trim().split("\n");
     assert.equal(recovery.length, 8);
     await page.getByText("Return to Codex Web").click();
-    await page.getByRole("button", { name: "Sign out", exact: true }).click();
+    await page.waitForURL(origin + "/nested/");
+    await page.waitForFunction(() => window.__CODEX_WEB_AUTH_ACTIONS__);
+    assert.deepEqual(await actions(), ["logout"]);
+    await invoke("logout");
     await page.getByLabel("Username").fill("test");
     await page.getByLabel("Password").fill("example-password");
     await page.getByLabel("Authenticator or recovery code").fill(recovery[0]);
     await page.getByText("Continue").click();
-    await page.getByRole("button", { name: "Sign out", exact: true }).waitFor();
+    await page.waitForURL(origin + "/nested/");
+    await page.waitForFunction(() => window.__CODEX_WEB_AUTH_ACTIONS__);
+    assert.deepEqual(await actions(), ["logout"]);
   },
 );

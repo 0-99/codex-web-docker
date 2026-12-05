@@ -55,6 +55,7 @@ patch --batch --forward --strip 1 --directory scratch/asar < patches/webview-pro
 patch --batch --forward --strip 1 --directory scratch/asar < patches/webview-use-atfs-for-local-files.patch
 patch --batch --forward --strip 1 --directory scratch/asar < patches/webview-statsig-override-adapter.patch
 patch --batch --forward --strip 1 --directory scratch/asar < patches/webview-build-info.patch
+patch --batch --forward --strip 1 --directory scratch/asar < patches/webview-auth-menu.patch
 # Use the existing Statsig fallback after one failed bootstrap request instead
 # of keeping the browser on the startup screen through six timeout attempts.
 patch --batch --forward --strip 1 --directory scratch/asar < patches/webview-statsig-bootstrap-retry.patch

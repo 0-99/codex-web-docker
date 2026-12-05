@@ -655,5 +655,28 @@ test(
       : model.requests[3];
     assert.match(JSON.stringify(followupRequest), /function_call_output/);
     assert.match(JSON.stringify(followupRequest), /\/workspace/);
+
+    // Exercise the Web action in the real profile menu. The existing Codex
+    // logout belongs to a separate account and must remain independent.
+    await dismissDialogs(resumedPage);
+    const signOut = resumedPage.getByText("Sign out of Codex Web", {
+      exact: true,
+    });
+    assert.equal(await signOut.count(), 0);
+    await resumedPage
+      .getByLabel("Open profile menu", { exact: true })
+      .first()
+      .click();
+    await resumedPage
+      .getByText("Enable authenticator", { exact: true })
+      .waitFor();
+    await signOut.click();
+    await resumedPage
+      .getByRole("heading", { name: "Sign in to Codex Web" })
+      .waitFor();
+    assert.equal(
+      (await resumedPage.request.get(base + "__backend/status")).status(),
+      401,
+    );
   },
 );

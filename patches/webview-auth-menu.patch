@@ -1,0 +1,45 @@
+--- a/webview/assets/profile-dropdown-items-d842ad78cd70.js
++++ b/webview/assets/profile-dropdown-items-d842ad78cd70.js
+@@ -1123,6 +1123,24 @@
+       (Hi = `https://chatgpt.com/privacy-center`));
+   }))();
+ }
++// Both Desktop profile layouts have a separate ChatGPT logout action.
++// Keep Web session controls together and omit the entire section when disabled.
++function webAccountItems() {
++  const actions = window.__CODEX_WEB_AUTH_ACTIONS__;
++  if (!actions?.length) return null;
++  return (0, $.jsxs)($.Fragment, {
++    children: [
++      (0, $.jsx)(q.Separator, {}),
++      actions.map(({ id, label, run }) =>
++        (0, $.jsx)(H, {
++          leftIconAsset: id === "logout" ? Mt : void 0,
++          onClick: run,
++          children: label,
++        }, id),
++      ),
++    ],
++  });
++}
+ function Wi(e) {
+   let t = (0, Ki.c)(71),
+     {
+@@ -1436,7 +1454,7 @@
+     t[69] !== y
+       ? ((ce = (0, Q.jsxs)(`div`, {
+           className: `flex w-full min-w-0 flex-col`,
+-          children: [r, M, N, s, ee, F, y, L, i, null, R, z, B, se],
++          children: [r, M, N, s, ee, F, y, L, i, null, R, z, B, se, webAccountItems()],
+         })),
+         (t[58] = r),
+         (t[59] = i),
+@@ -2749,7 +2767,7 @@
+     t[273] !== ar
+       ? ((or = (0, $.jsxs)(`div`, {
+           className: `flex w-full min-w-0 flex-col gap-0`,
+-          children: [Y, Wn, Xn, null, Zn, Qn, null, null, $n, nr, ir, ar],
++          children: [Y, Wn, Xn, null, Zn, Qn, null, null, $n, nr, ir, ar, webAccountItems()],
+         })),
+         (t[265] = Y),
+         (t[266] = Wn),

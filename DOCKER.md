@@ -409,13 +409,16 @@ form instead of Codex. Read the one-time setup code with
 `docker compose -f examples/all-in-one.compose.yml logs codex` and enter it with
 a username and a password of at least 12 characters. The code changes on each
 restart until setup is complete. The Web login covers static assets, APIs, uploads and the IPC WebSocket.
-A successful login issues a 12-hour HttpOnly, SameSite=Lax session. Sign-out
-and expiry close that session's WebSockets and status streams. A restart
+A successful login issues a 12-hour HttpOnly, SameSite=Lax session. Open the
+profile menu and choose **Sign out of Codex Web** to end the browser session
+while keeping the CLI signed in. Sign-out and expiry close that session's
+WebSockets and status streams. A restart
 invalidates all sessions. Set `CODEX_WEB_AUTH_COOKIE_SECURE=1` for browser-facing
 HTTPS, forward the original Host header and allow WebSocket upgrades.
 
-After signing in, choose **Enable authenticator**, re-enter the account password,
-scan the QR code in a TOTP app and confirm a code. Save the displayed single-use
+To add a second factor, choose **Enable authenticator** in the profile menu,
+re-enter the account password, scan the QR code in a TOTP app and confirm a
+code. Save the displayed single-use
 recovery codes separately. Future logins require the password and an authenticator
 or recovery code. Enrollment signs out other sessions. Existing accounts keep
 their password and enroll voluntarily.
