@@ -188,7 +188,7 @@ jobs:
           set -euo pipefail
           image=codex-web-all-in-one:smoke-${{ matrix.tag_suffix }}
           container=codex-all-in-one-smoke
-          trap 'docker rm -f "$container" >/dev/null 2>&1 || true; docker volume rm codex-all-data >/dev/null 2>&1 || true' EXIT
+          trap 'docker rm -f "$container" codex-no-root >/dev/null 2>&1 || true; docker volume rm codex-all-data >/dev/null 2>&1 || true' EXIT
           docker volume create codex-all-data >/dev/null
           docker run -d --name "$container" --network none \
             --security-opt seccomp=unconfined --security-opt systempaths=unconfined \
@@ -200,11 +200,22 @@ jobs:
             test "$(docker inspect --format '{{.State.Running}}' "$container")" = true
             sleep 1
           done
-          docker exec "$container" /bin/sh -ec 'test "$(id -u)" = 1000; test -w "$CODEX_HOME"; test -w "$CODEX_WEB_USER_DATA_DIR"; test -w /data/auth; test "$(readlink /workspace)" = /data/workspace; test "$(readlink /home/node/Documents/Codex)" = /data/workspace; echo persisted > /workspace/.smoke; test "$(cat /home/node/Documents/Codex/.smoke)" = persisted'
+          docker exec --user node "$container" sh -ec '
+            test -w "$CODEX_HOME"
+            test ! -r /data/auth
+            test ! -w /data
+            test "$(readlink /workspace)" = /data/workspace
+            echo persisted > /workspace/.smoke
+            test "$(cat /home/node/Documents/Codex/.smoke)" = persisted'
+          docker exec --user codex-web "$container" sh -ec '
+            test -w /data/auth
+            test ! -r /data/cli
+            test -S /run/codex-web/app-server.sock
+            test "$(cat /workspace/.smoke)" = persisted'
           # GitHub's shared runner may deny unprivileged user/mount namespaces
           # even when Docker permits the syscalls. Keep host-policy failures
           # visible without treating them as an image regression.
-          if ! sandbox_result=$(docker exec "$container" bwrap --unshare-user --unshare-pid --ro-bind / / --proc /proc --dev /dev \
+          if ! sandbox_result=$(docker exec --user node "$container" bwrap --unshare-user --unshare-pid --ro-bind / / --proc /proc --dev /dev \
             /bin/sh -ec 'test -r /workspace/.smoke' 2>&1); then
             case "$sandbox_result" in
               *'Failed to make / slave: Permission denied'*|*'Creating new namespace failed, likely because the kernel does not support user namespaces.'*)
@@ -212,6 +223,37 @@ jobs:
               *) echo "$sandbox_result"; exit 1 ;;
             esac
           fi
+          # Inspect inside the PID namespace so host UID remapping is irrelevant.
+          # A root docker exec would itself appear in the process sample.
+          check_users() {
+            docker exec --user 1000:1000 "$1" sh -ec '
+              test "$(awk "/^Uid:/ {print \$2}" /proc/1/status)" = "$1"
+              for status in /proc/[0-9]*/status; do
+                # Short-lived processes can disappear during enumeration.
+                if ids=$(awk "/^Uid:/ {print \$2, \$3, \$4, \$5}" "$status" 2>/dev/null); then
+                  case " $ids " in *" 0 "*) echo "Root UID in $status"; exit 1;; esac
+                fi
+              done
+            ' sh "$2"
+          }
+          check_users "$container" 1001
+          # A graceful stop must finish before Docker resorts to SIGKILL.
+          docker stop -t 15 "$container" >/dev/null
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$container")" = 143
+
+          # Exercise the real entrypoint with no root initialization or extra init.
+          docker run -d --name codex-no-root --network none --user 1000:1000 \
+            -e CODEX_WEB_SHARED_UID=1 -e CODEX_WEB_AUTH_ENABLED=1 "$image"
+          for attempt in {1..60}; do
+            if docker exec codex-no-root sh -ec '
+              test -S /run/codex/app-server.sock && test -r /data/auth/credentials.enc &&
+              wget -qO- http://127.0.0.1:8214/__auth/setup | grep -q "Setup code"'; then break; fi
+            test "$attempt" -lt 60
+            sleep 1
+          done
+          check_users codex-no-root 1000
+          docker stop -t 15 codex-no-root >/dev/null
+          test "$(docker inspect -f '{{.State.ExitCode}}' codex-no-root)" = 143
           docker restart "$container" >/dev/null
           for attempt in {1..60}; do
             if docker exec "$container" /bin/sh -ec 'test -S /run/codex/app-server.sock && wget -Y off -q -O /dev/null http://127.0.0.1:8214/ && test "$(cat /home/node/Documents/Codex/.smoke)" = persisted'; then exit 0; fi

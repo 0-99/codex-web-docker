@@ -13,7 +13,7 @@ jobs:
   runtime_image_chat:
     name: Built Web image with CLI 0.172.0 and browser chats
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -68,6 +68,14 @@ jobs:
               "$(command -v node)" --test test/integration/runtime-image.mjs
       - name: Build the combined Web and CLI image
         run: docker build --target all-in-one --build-arg SOURCE_REVISION=${{ github.sha }} --tag codex-all-in-one-chat-test:ci .
+      # Pin the last shared-UID implementation so the upgrade fixture is reproducible.
+      - uses: actions/checkout@v5
+        with:
+          ref: b69665eec9bdfca63979666d8e9cf1f9899c7f36
+          path: scratch/previous-image
+          persist-credentials: false
+      - name: Build the previous image for the volume upgrade test
+        run: docker build --target all-in-one --tag codex-all-in-one-previous:ci scratch/previous-image
       - name: Exercise real chats and restart in the combined image
         shell: bash
         run: |
@@ -76,6 +84,7 @@ jobs:
           sudo nsenter --target "$CODEX_TEST_NETWORK_PID" --net -- \
             runuser -u "$(id -un)" -- env "PATH=$PATH" \
               "CODEX_TEST_NETWORK_CONTAINER=$CODEX_TEST_NETWORK_CONTAINER" \
+              CODEX_TEST_PREVIOUS_ALL_IN_ONE_IMAGE_REF=codex-all-in-one-previous:ci \
               CODEX_TEST_ALL_IN_ONE_IMAGE_REF=codex-all-in-one-chat-test:ci \
               CODEX_TEST_NETWORK_ISOLATED=1 \
               "$(command -v node)" --test test/integration/all-in-one.mjs

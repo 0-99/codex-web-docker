@@ -3,7 +3,10 @@
 services:
   codex:
     image: ${CODEX_ALL_IN_ONE_IMAGE:-0to99/codex-web-docker:all-in-one-edge}
-    init: false # The image already runs tini as PID 1.
+    # Start as root for volume setup and separate service users. To avoid
+    # root entirely set CODEX_WEB_RUN_AS=1000:1000 and CODEX_WEB_SHARED_UID=1.
+    user: "${CODEX_WEB_RUN_AS:-0:0}"
+    init: false # The entrypoint replaces itself with unprivileged tini.
     restart: unless-stopped
     security_opt:
       # Codex's inner bubblewrap sandbox needs these Docker exceptions. They
@@ -12,11 +15,16 @@ services:
       - systempaths=unconfined
     environment:
       CODEX_WEB_BASE_PATH: ${CODEX_WEB_BASE_PATH:-/}
+      # Shared UID gives CLI commands access to credentials and any mounted key.
+      CODEX_WEB_SHARED_UID: ${CODEX_WEB_SHARED_UID:-0}
+      # Optional: mount a matching 32-byte key file read-only below.
+      # CODEX_WEB_AUTH_KEY_FILE: /run/secrets/codex-web-auth.key
       CODEX_WEB_AUTH_ENABLED: ${CODEX_WEB_AUTH_ENABLED:-0}
       # Set to 1 when the public browser URL uses HTTPS.
       CODEX_WEB_AUTH_COOKIE_SECURE: ${CODEX_WEB_AUTH_COOKIE_SECURE:-0}
     volumes:
       - codex_all_data:/data
+      # - ./secrets/auth.key:/run/secrets/codex-web-auth.key:ro
     ports:
       - "127.0.0.1:8214:8214"
 

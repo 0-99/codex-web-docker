@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import fs from "node:fs/promises";
+import path from "node:path";
 import test from "node:test";
 import {
   appServerFixture,
   childProcess,
+  fixtureCleanup,
+  isolatedCliPath,
   rpcStream,
   until,
 } from "./support.mjs";
@@ -118,5 +123,70 @@ test(
         { cause: error },
       );
     }
+  },
+);
+
+// The pairing contract is a CLI capability check. Running it once per suite
+// avoids starting another CLI container before every chat or browser test.
+test(
+  "real CLI advertises the remote pairing protocol",
+  { timeout: 60_000 },
+  async (t) => {
+    const binary = isolatedCliPath();
+    const cleanup = fixtureCleanup(t);
+    await fs.mkdir("scratch", { recursive: true });
+    const directory = await fs.mkdtemp(path.resolve("scratch/ci-schema-"));
+    cleanup(() => fs.rm(directory, { recursive: true, force: true }));
+    const codexHome = path.join(directory, "codex");
+    const schemaDirectory = path.join(directory, "schema");
+    await fs.mkdir(codexHome);
+    const generator = childProcess(
+      binary,
+      [
+        "app-server",
+        "generate-json-schema",
+        "--experimental",
+        "--out",
+        schemaDirectory,
+      ],
+      { CODEX_HOME: codexHome },
+    );
+    cleanup(() => generator.stop());
+    generator.child.stdout.resume();
+    generator.child.stdin.end();
+
+    // Allow for container startup and cleanup on a busy runner. The surrounding
+    // test still fails if the CLI hangs or returns an incompatible schema.
+    const [code, signal] = await once(generator.child, "close", {
+      signal: AbortSignal.any([t.signal, AbortSignal.timeout(45_000)]),
+    }).catch((cause) => {
+      throw new Error(
+        `CLI schema generation did not complete: ${generator.log()}`,
+        { cause },
+      );
+    });
+    assert.equal(
+      code,
+      0,
+      `CLI schema generation failed (${signal ?? code}): ${generator.log()}`,
+    );
+    const schema = JSON.parse(
+      await fs.readFile(
+        path.join(schemaDirectory, "ClientRequest.json"),
+        "utf8",
+      ),
+    );
+    const serialized = JSON.stringify(schema);
+    for (const method of [
+      "remoteControl/enable",
+      "remoteControl/pairing/start",
+    ])
+      assert.ok(serialized.includes(`"${method}"`), `CLI supports ${method}`);
+    assert.ok(
+      schema.definitions.RemoteControlEnableParams.properties.ephemeral,
+    );
+    assert.ok(
+      schema.definitions.RemoteControlPairingStartParams.properties.manualCode,
+    );
   },
 );

@@ -75,6 +75,10 @@ services:
         condition: service_started
 
     environment:
+      # Persist the optional account in the web-only home.
+      CODEX_WEB_AUTH_DIR: /home/node/.codex/auth
+      CODEX_WEB_AUTH_ENABLED: ${CODEX_WEB_AUTH_ENABLED:-0}
+      CODEX_WEB_AUTH_COOKIE_SECURE: ${CODEX_WEB_AUTH_COOKIE_SECURE:-0}
       CODEX_APP_SERVER_URL: unix:///run/codex/app-server.sock
       # For a reverse-proxy subpath, e.g. /my/example/subdir/, set this variable
       # and forward the prefix unchanged. The standalone default is /.

@@ -77,6 +77,10 @@ test(
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "codex-all-in-one-"));
     await fs.chmod(root, 0o777);
     cleanup(async () => {
+      // The initializer takes ownership of the mounted directory. In a
+      // sticky /tmp only its owner (or root) can remove it, regardless of
+      // mode. Return the fixture to the runner without following symlinks
+      // or making the migrated account readable by other local users.
       docker([
         "run",
         "--rm",
@@ -90,7 +94,7 @@ test(
         "/bin/sh",
         image,
         "-ec",
-        "chmod -R 777 /cleanup",
+        `chmod 700 /cleanup && chown -Rh ${process.getuid()}:${process.getgid()} /cleanup && chmod -R u+rwX /cleanup`,
       ]);
       await fs.rm(root, { recursive: true, force: true });
     });
@@ -163,43 +167,65 @@ test(
     const socketMounts = localBridge
       ? ["-v", `${socketDir}:/run/codex`, "-v", `${daemonDir}:${daemonDir}`]
       : [];
-    docker([
-      "run",
-      "-d",
-      "--name",
-      name,
-      "--pull=never",
-      "--network",
-      `container:${anchor}`,
-      "--security-opt",
-      "seccomp=unconfined",
-      "--security-opt",
-      "systempaths=unconfined",
-      "-v",
-      `${root}:/data`,
-      ...socketMounts,
-      "-e",
-      "CODEX_APP_SERVER_RETRY_DELAYS_MS=100",
-      "-e",
-      "CODEX_WEB_AUTH_ENABLED=1",
-      image,
-    ]);
+    const startImage = (ref) =>
+      docker([
+        "run",
+        "-d",
+        "--name",
+        name,
+        "--pull=never",
+        "--network",
+        `container:${anchor}`,
+        "--security-opt",
+        "seccomp=unconfined",
+        "--security-opt",
+        "systempaths=unconfined",
+        "-v",
+        `${root}:/data`,
+        ...socketMounts,
+        "-e",
+        "CODEX_APP_SERVER_RETRY_DELAYS_MS=100",
+        "-e",
+        "CODEX_WEB_AUTH_ENABLED=1",
+        ref,
+      ]);
+    const previousImage = process.env.CODEX_TEST_PREVIOUS_ALL_IN_ONE_IMAGE_REF;
+    startImage(previousImage || image);
     cleanup(() => docker(["rm", "-f", name]));
-    if (localBridge) {
-      docker([
-        "cp",
-        "test/integration/local-model-server.mjs",
-        `${name}:/tmp/local-model-server.mjs`,
-      ]);
-      docker(["exec", "-d", name, "node", "/tmp/local-model-server.mjs"]);
-    } else {
-      docker([
-        "cp",
-        "test/integration/socket-relay.mjs",
-        `${name}:/tmp/socket-relay.mjs`,
-      ]);
-      docker(["exec", "-d", name, "node", "/tmp/socket-relay.mjs"]);
-    }
+    const startFixture = () => {
+      if (localBridge) {
+        docker([
+          "cp",
+          "test/integration/local-model-server.mjs",
+          `${name}:/tmp/local-model-server.mjs`,
+        ]);
+        docker([
+          "exec",
+          "--user",
+          "1000:1000",
+          "-d",
+          name,
+          "node",
+          "/tmp/local-model-server.mjs",
+        ]);
+      } else {
+        docker([
+          "cp",
+          "test/integration/socket-relay.mjs",
+          `${name}:/tmp/socket-relay.mjs`,
+        ]);
+        docker([
+          "exec",
+          "--user",
+          "1000:1000",
+          "-d",
+          name,
+          "node",
+          "/tmp/socket-relay.mjs",
+        ]);
+      }
+    };
+    startFixture();
     const socketPath = path.join(socketDir, "app-server.sock");
     const base = `http://${process.env.CODEX_TEST_WEB_HOST || "127.0.0.1"}:8214/`;
     await until(
@@ -232,7 +258,7 @@ test(
       docker(["exec", name, "codex", "--version"]),
       "codex-cli 0.172.0",
     );
-    assert.equal(docker(["exec", name, "id", "-u"]), "1000");
+    assert.equal(docker(["exec", "--user", "node", name, "id", "-u"]), "1000");
     await until(
       async () => {
         try {
@@ -358,14 +384,17 @@ test(
     cleanup(() => browser.close());
     const page = await browser.newPage({ locale: "en-US" });
     const browserErrors = [];
-    page.on("pageerror", (error) => browserErrors.push(error.message));
-    page.on("response", (response) => {
-      if (response.status() >= 400 && response.url().startsWith(base)) {
-        browserErrors.push(
-          `${response.status()} ${new URL(response.url()).pathname}`,
-        );
-      }
-    });
+    function observeBrowser(page) {
+      page.on("pageerror", (error) => browserErrors.push(error.message));
+      page.on("response", (response) => {
+        if (response.status() >= 400 && response.url().startsWith(base)) {
+          browserErrors.push(
+            `${response.status()} ${new URL(response.url()).pathname}`,
+          );
+        }
+      });
+    }
+    observeBrowser(page);
     assert.equal((await fetch(`${base}__backend/status`)).status, 401);
     await page.goto(`${base}thread/${threadId}`);
     await page.getByRole("heading", { name: "Set up Codex Web" }).waitFor();
@@ -398,72 +427,109 @@ test(
       200,
     );
     await page.goto(`${base}thread/${threadId}`);
-    try {
-      await until(
-        async () => {
-          const visibleText = await page.locator("body").innerText();
-          return (
-            visibleText.includes("CI assistant response 1") ||
-            visibleText.includes("What type of work do you do?")
-          );
-        },
-        "saved chat or first-run screen",
-        90_000,
-      );
-    } catch (error) {
-      throw new Error(
-        `${error.message}; state=${docker(["inspect", "--format", "{{.State.Status}}/{{.State.ExitCode}}", name])}; url=${page.url()}; visibleText=${(await page.locator("body").innerText()).slice(0, 1200)}; browserErrors=${browserErrors.slice(-16).join(" | ")}; logs=${failureLogs(name)}`,
-        { cause: error },
-      );
-    }
-    if (
-      (await page.locator("body").innerText()).includes(
-        "What type of work do you do?",
-      )
-    ) {
-      for (let step = 0; step < 8; step++) {
-        const skip = page
-          .getByRole("button", {
-            name: /^(Skip|Skip setup|Skip for now|Not now)$/i,
-          })
-          .last();
-        if (!(await skip.isVisible())) break;
-        await skip.click();
+    // A replacement container and a fresh browser context can show Desktop
+    // onboarding again. Wait for the renderer before sending navigation on
+    // both visits so the message cannot arrive before its listener exists.
+    async function openSavedConversation(page) {
+      try {
+        await until(
+          async () => {
+            const visibleText = await page.locator("body").innerText();
+            return (
+              visibleText.includes("CI assistant response 1") ||
+              visibleText.includes("What type of work do you do?") ||
+              visibleText.includes(
+                "Create the saved all-in-one conversation.",
+              ) ||
+              (await page
+                .locator('[contenteditable="true"]:visible')
+                .first()
+                .isVisible())
+            );
+          },
+          "Desktop chat, composer or first-run screen",
+          90_000,
+        );
+      } catch (error) {
+        throw new Error(
+          `${error.message}; state=${docker(["inspect", "--format", "{{.State.Status}}/{{.State.ExitCode}}", name])}; url=${page.url()}; visibleText=${(await page.locator("body").innerText()).slice(0, 1200)}; browserErrors=${browserErrors.slice(-16).join(" | ")}; logs=${failureLogs(name)}`,
+          { cause: error },
+        );
       }
-    }
-    await dismissDialogs(page);
-    await page.evaluate(
-      (id) =>
-        window.dispatchEvent(
-          new MessageEvent("message", {
-            data: { type: "navigate-to-route", path: `/local/${id}` },
-          }),
-        ),
-      threadId,
-    );
-    const savedResponse = page
-      .getByText("CI assistant response 1", { exact: true })
-      .first();
-    try {
-      await savedResponse.waitFor({ timeout: 10_000 });
-    } catch {
+      if (
+        (await page.locator("body").innerText()).includes(
+          "What type of work do you do?",
+        )
+      ) {
+        for (let step = 0; step < 8; step++) {
+          const skip = page
+            .getByRole("button", {
+              name: /^(Skip|Skip setup|Skip for now|Not now)$/i,
+            })
+            .last();
+          if (!(await skip.isVisible())) break;
+          const before = await page.locator("body").innerText();
+          await skip.click();
+          await until(
+            async () => (await page.locator("body").innerText()) !== before,
+            "onboarding advances",
+            10_000,
+          );
+        }
+      }
       await dismissDialogs(page);
-      const recent = page
-        .getByText("Create the saved all-in-one conversation.", {
-          exact: false,
-        })
+      await page.evaluate(
+        (id) =>
+          window.dispatchEvent(
+            new MessageEvent("message", {
+              data: { type: "navigate-to-route", path: `/local/${id}` },
+            }),
+          ),
+        threadId,
+      );
+      const savedResponse = page
+        .getByText("CI assistant response 1", { exact: true })
         .first();
-      await recent.waitFor({ timeout: 30_000 });
-      await recent.evaluate((element) => element.click());
+      try {
+        await savedResponse.waitFor({ timeout: 10_000 });
+      } catch {
+        await dismissDialogs(page);
+        const recent = page
+          .getByText("Create the saved all-in-one conversation.", {
+            exact: false,
+          })
+          .first();
+        await recent.waitFor({ timeout: 30_000 }).catch(async (cause) => {
+          throw new Error(
+            `Saved conversation unavailable. Desktop: ${(await page.locator("body").innerText()).slice(0, 1200)}. Browser: ${browserErrors.slice(-16).join(" | ")}. Runtime: ${failureLogs(name)}`,
+            { cause },
+          );
+        });
+        await recent.evaluate((element) => element.click());
+        await dismissDialogs(page);
+      }
+      await savedResponse.waitFor({ timeout: 60_000 });
       await dismissDialogs(page);
     }
-    await savedResponse.waitFor({ timeout: 60_000 });
-    await dismissDialogs(page);
+    await openSavedConversation(page);
 
-    docker(["restart", name]);
-    if (localBridge)
-      docker(["exec", "-d", name, "node", "/tmp/local-model-server.mjs"]);
-    else docker(["exec", "-d", name, "node", "/tmp/socket-relay.mjs"]);
+    if (previousImage) {
+      // Reuse the volume with a real legacy hash, project and conversation.
+      docker([
+        "exec",
+        "--user",
+        "node",
+        name,
+        "sh",
+        "-ec",
+        "umask 077 && echo saved > /workspace/upgrade.txt",
+      ]);
+      docker(["rm", "-f", name]);
+      startImage(image);
+    } else {
+      docker(["restart", name]);
+    }
+    startFixture();
     await until(
       async () => {
         try {
@@ -486,6 +552,36 @@ test(
       "combined runtime after restart",
       60_000,
     );
+    docker([
+      "exec",
+      "--user",
+      "1001:1000",
+      name,
+      "sh",
+      "-ec",
+      "test -r /data/auth/credentials.enc && test -r /data/auth/keys/auth.key && test ! -e /data/auth/credentials.json && test -S /run/codex-web/app-server.sock",
+    ]);
+    if (previousImage)
+      assert.equal(
+        docker([
+          "exec",
+          "--user",
+          "1001:1000",
+          name,
+          "cat",
+          "/workspace/upgrade.txt",
+        ]),
+        "saved",
+      );
+    docker([
+      "exec",
+      "--user",
+      "1000:1000",
+      name,
+      "sh",
+      "-ec",
+      "test ! -r /data/auth/credentials.enc && test ! -r /data/auth/keys/auth.key && test ! -w /data && test ! -w /data/codex-web && test ! -w /opt/codex-web/src/server/main.js",
+    ]);
     const resumed = await connect();
     const saved = await resumed.call("thread/read", {
       threadId,
@@ -493,6 +589,7 @@ test(
     });
     assert.match(JSON.stringify(saved), /CI assistant response 1/);
     const resumedPage = await browser.newPage({ locale: "en-US" });
+    observeBrowser(resumedPage);
     await resumedPage.goto(`${base}thread/${threadId}`);
     await resumedPage
       .getByRole("heading", { name: "Sign in to Codex Web" })
@@ -502,34 +599,7 @@ test(
     await resumedPage.getByRole("button", { name: "Continue" }).click();
     await resumedPage.waitForURL(base);
     await resumedPage.goto(`${base}thread/${threadId}`);
-    await dismissDialogs(resumedPage);
-    await resumedPage.evaluate(
-      (id) =>
-        window.dispatchEvent(
-          new MessageEvent("message", {
-            data: { type: "navigate-to-route", path: `/local/${id}` },
-          }),
-        ),
-      threadId,
-    );
-    const resumedResponse = resumedPage
-      .getByText("CI assistant response 1", { exact: true })
-      .first();
-    try {
-      await resumedResponse.waitFor({ timeout: 10_000 });
-    } catch {
-      await dismissDialogs(resumedPage);
-      const recent = resumedPage
-        .getByText("Create the saved all-in-one conversation.", {
-          exact: false,
-        })
-        .first();
-      await recent.waitFor({ timeout: 30_000 });
-      await recent.evaluate((element) => element.click());
-      await dismissDialogs(resumedPage);
-    }
-    await resumedResponse.waitFor({ timeout: 60_000 });
-    await dismissDialogs(resumedPage);
+    await openSavedConversation(resumedPage);
     const composer = resumedPage
       .locator('[contenteditable="true"]:visible')
       .first();
@@ -585,5 +655,28 @@ test(
       : model.requests[3];
     assert.match(JSON.stringify(followupRequest), /function_call_output/);
     assert.match(JSON.stringify(followupRequest), /\/workspace/);
+
+    // Exercise the Web action in the real profile menu. The existing Codex
+    // logout belongs to a separate account and must remain independent.
+    await dismissDialogs(resumedPage);
+    const signOut = resumedPage.getByText("Sign out of Codex Web", {
+      exact: true,
+    });
+    assert.equal(await signOut.count(), 0);
+    await resumedPage
+      .getByLabel("Open profile menu", { exact: true })
+      .first()
+      .click();
+    await resumedPage
+      .getByText("Enable authenticator", { exact: true })
+      .waitFor();
+    await signOut.click();
+    await resumedPage
+      .getByRole("heading", { name: "Sign in to Codex Web" })
+      .waitFor();
+    assert.equal(
+      (await resumedPage.request.get(base + "__backend/status")).status(),
+      401,
+    );
   },
 );

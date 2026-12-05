@@ -56,9 +56,10 @@ export async function installWebRuntime(
     );
   }
   if (process.env.CODEX_WEB_AUTH_ENABLED === "1") {
+    // Register actions before Desktop can render and memoize its profile menu.
     html = html.replace(
       "</head>",
-      `<script defer src="${pathAtBase(basePath, "__auth/logout.js")}"></script></head>`,
+      `<script src="${pathAtBase(basePath, "__auth/menu.js")}"></script></head>`,
     );
   }
   const enabled = Boolean(process.env.CODEX_APP_SERVER_URL);

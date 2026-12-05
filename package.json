@@ -33,16 +33,22 @@
   "license": "MIT",
   "dependencies": {
     "@fastify/multipart": "^10.0.0",
+    "@fastify/send": "^4.1.0",
     "@fastify/static": "^9.1.1",
     "better-sqlite3": "^12.9.0",
     "fastify": "^5.8.5",
     "glob": "^13.0.6",
+    "otpauth": "^9.6.0",
+    "proper-lockfile": "^4.1.2",
+    "qrcode": "^1.5.4",
     "tslib": "^2.8.1",
     "ws": "^8.20.0"
   },
   "devDependencies": {
     "@electron/asar": "^4.2.0",
     "@tanstack/react-query": "^5.100.9",
+    "@types/proper-lockfile": "^4.1.4",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@types/ws": "^8.18.1",
