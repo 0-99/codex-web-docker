@@ -4,7 +4,7 @@ a browser frontend for codex desktop, running on a machine you control.
 
 > This fork also provides a CLI-free multi-architecture Docker image
 > that connects to an external `codex app-server`. See [DOCKER.md](DOCKER.md).
-> [`ghcr.io/icoretech/codex-docker:0.172.0`](https://github.com/icoretech/codex-docker)
+> [`ghcr.io/icoretech/codex-docker`](https://github.com/icoretech/codex-docker)
 > is one possible companion image when running the Codex CLI in another
 > container, but it is not a dependency. The app-server does not have to run in
 > Docker; it can also run natively on the Docker host or on another reachable
@@ -14,8 +14,12 @@ a browser frontend for codex desktop, running on a machine you control.
 > `/my/example/subdir/` by setting `CODEX_WEB_BASE_PATH`; `/` remains the
 > default. Static assets, navigation, uploads, and WebSockets use the configured
 > path automatically.
-> The [example Compose file](examples/docker-compose.yml) provides a standalone stack,
-> with CLI `0.172.0` by default. This is the sole supported and required CI target.
+> The [example Compose file](examples/docker-compose.yml) provides a standalone stack.
+> Its default [pinned CLI release](test/integration/images.json) is the sole supported
+> and required CI target for that Web revision.
+> Use the example from the Web release you deploy. With the example from
+> `main`, set `CODEX_WEB_VERSION=edge` in the Compose project's `.env` to pair
+> the candidate CLI with the tested edge Web image.
 > Other CLI versions may work, but are not tested or guaranteed. Run
 > `docker compose -f examples/docker-compose.yml up -d`; no existing networks
 > or volumes are required. See [first-time setup](DOCKER.md#docker-compose).

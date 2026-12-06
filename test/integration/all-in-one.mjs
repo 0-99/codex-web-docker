@@ -53,6 +53,9 @@ test(
   "combined image serves browser chats through its own CLI and resumes saved history",
   { timeout: 240_000 },
   async (t) => {
+    const { supported } = JSON.parse(
+      await fs.readFile(new URL("./images.json", import.meta.url), "utf8"),
+    );
     assert.ok(
       process.env.CODEX_TEST_NETWORK_ISOLATED === "1" ||
         process.env.CODEX_TEST_LOCAL_BRIDGE === "1",
@@ -256,7 +259,7 @@ test(
     );
     assert.equal(
       docker(["exec", name, "codex", "--version"]),
-      "codex-cli 0.172.0",
+      `codex-cli ${supported.expectedCliVersion}`,
     );
     assert.equal(docker(["exec", "--user", "node", name, "id", "-u"]), "1000");
     await until(

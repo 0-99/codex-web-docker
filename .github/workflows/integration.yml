@@ -10,7 +10,7 @@ concurrency:
 
 jobs:
   runtime_image_chat:
-    name: Built Web image with CLI 0.172.0 and browser chats
+    name: Built Web image with the supported CLI and browser chats
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -26,7 +26,7 @@ jobs:
         run: |
           npm run build:server
           node --test test/codex-app-server-proxy.test.mjs test/web-runtime.test.mjs
-      - name: Prepare pinned CLI 0.172.0 in an isolated network
+      - name: Prepare the pinned CLI in an isolated network
         run: node test/integration/prepare-container.mjs supported
       - name: Verify the MCP timeout fixture before building the Web image
         shell: bash
@@ -177,7 +177,7 @@ jobs:
           if-no-files-found: ignore
 
   workspace_routing:
-    name: Verify workspace routing with actual CLI 0.172.0
+    name: Verify workspace routing with the supported CLI
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

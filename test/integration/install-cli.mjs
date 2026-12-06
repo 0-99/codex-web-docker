@@ -14,6 +14,10 @@ const hash = source.match(
   /x86_64-linux = \{[\s\S]*?hash = "sha256-([^"]+)"/,
 )?.[1];
 assert.ok(version && hash, "locate the pinned Linux CLI version and checksum");
+const { supported } = JSON.parse(
+  await fs.readFile(new URL("./images.json", import.meta.url), "utf8"),
+);
+assert.equal(version, supported.expectedCliVersion, "Nix and companion image CLI pins");
 const directory = path.resolve("scratch/integration-cli", version);
 await fs.mkdir(directory, { recursive: true });
 const response = await fetch(
@@ -34,7 +38,11 @@ const binary = path.join(
   "package/vendor/x86_64-unknown-linux-musl/bin/codex",
 );
 await fs.access(binary);
-console.log(execFileSync(binary, ["--version"], { encoding: "utf8" }).trim());
+const reportedVersion = execFileSync(binary, ["--version"], {
+  encoding: "utf8",
+}).trim();
+assert.equal(reportedVersion, `codex-cli ${version}`);
+console.log(reportedVersion);
 if (process.env.GITHUB_ENV)
   await fs.appendFile(
     process.env.GITHUB_ENV,

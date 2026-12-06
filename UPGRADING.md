@@ -169,7 +169,7 @@ Failure screenshots, HTML, visible text and requested routes are retained as
 built-image browser artifacts, including failures before the folder picker.
 
 The sole required container is recorded as `supported` in
-`test/integration/images.json`, currently `ghcr.io/icoretech/codex-docker:0.172.0`.
+`test/integration/images.json`.
 The workflow executes the pulled image with its normal entrypoint and verifies
 its digest and CLI version; it does not substitute a host binary. The image runs
 as the runner UID with a fresh test home and the repository mounted at the
@@ -260,6 +260,28 @@ exist. Exit status 1 identifies merge conflicts; a successful textual merge does
 not validate Desktop patches or runtime behavior. Run the validation steps above
 after resolving and preparing the upgrade branch.
 
+### Scheduled update proposals
+
+The **Propose upstream sync** workflow compares `main` to `0xcaff/codex-web:main`
+and opens a PR from that upstream branch when the fork is missing commits.
+New upstream commits update the same open PR. Review the diff and run the
+Docker and offline integration checks. If GitHub reports a conflict, prepare a
+local branch with the upstream merge and open a replacement PR. Use a merge
+commit for upstream syncs so later comparisons can see the integrated commits.
+
+The **Propose stable Codex CLI updates** workflow opens a separate PR for a
+new stable CLI release once the companion image supports amd64 and arm64.
+It updates the Docker and Compose pins, Nix checksums and test fixture
+together. Merge the CLI PR after the PR checks pass. The main publisher runs
+the integration and smoke suites again before pushing `edge` and
+`all-in-one-edge`.
+
+Both workflows use GitHub's built-in token. Enable **Allow GitHub Actions to
+create and approve pull requests** in the fork's Actions settings to allow PR
+creation. GitHub may ask for approval to start the checks on workflow-created
+PRs. Enable scheduled workflows in the Actions tab if GitHub disabled them for
+the fork. Both workflows can also be started manually there.
+
 ### Upstream upgrade candidate prepared on 2026-10-18
 
 This candidate merges upstream `2424e85` (2026-10-15), including Desktop
@@ -320,7 +342,7 @@ accounts and a local model fixture.
 
 ### Current companion CLI and legacy socket migration
 
-The Compose image defaults to 0.172.0, the sole supported CLI release. Both the
+The Compose image defaults to the CLI release pinned in the integration fixture. Both the
 native binary and actual companion image have required integration checks.
 Deployments using the original 0.155.1 layout must migrate when upgrading;
 those already on the 0.164.0 socket layout retain their mounts. The current CLI publishes

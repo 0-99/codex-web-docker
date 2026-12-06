@@ -18,7 +18,9 @@ function docker(args) {
     encoding: "utf8",
     env: {
       ...process.env,
-      CODEX_CLI_VERSION: expectedCliVersion,
+      // Compose uses its documented fallback when the environment override is
+      // empty. Passing the expected version here would hide a stale default.
+      CODEX_CLI_VERSION: "",
     },
     maxBuffer: 4 * 1024 * 1024,
   }).trim();

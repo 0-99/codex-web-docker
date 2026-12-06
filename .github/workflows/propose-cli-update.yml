@@ -1,0 +1,77 @@
+name: Propose stable Codex CLI updates
+
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency: propose-codex-cli-update
+
+jobs:
+  propose:
+    if: github.repository == '0-99/codex-web-docker' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - name: Prepare a stable release and open a PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          owner="${GITHUB_REPOSITORY%%/*}"
+          tag="$(gh api repos/openai/codex/releases/latest --jq .tag_name)"
+          version="${tag#rust-v}"
+          [[ "$tag" == rust-v* && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          branch="automation/codex-cli-$version"
+
+          # Keep one candidate open. A closed candidate stays closed for that
+          # release, while a later release can start a fresh review.
+          open="$(gh api --paginate --method GET "$api/pulls" --raw-field base=main \
+            --jq '.[] | select(.head.repo.full_name == .base.repo.full_name and (.head.ref | startswith("automation/codex-cli-"))) | .number')"
+          previous="$(gh api --method GET "$api/pulls" --raw-field state=all \
+            --raw-field base=main --raw-field "head=$owner:$branch" --jq '.[].number')"
+          if [[ -n "$open" || -n "$previous" ]]; then
+            echo "An existing PR covers the CLI update."
+            exit 0
+          fi
+
+          python3 scripts/update-codex-cli.py "$version"
+          if git diff --quiet; then
+            exit 0
+          fi
+
+          # A previous run may have pushed the branch before PR creation failed.
+          # Reuse the branch in that case and never overwrite a reviewed candidate.
+          existing_ref="$(git ls-remote origin "refs/heads/$branch")"
+          if [[ -z "$existing_ref" ]]; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add -- Dockerfile examples/docker-compose.yml nix/codex/default.nix test/integration/images.json
+            git commit -m "Update Codex CLI to $version"
+            gh auth setup-git
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+
+          body="$(cat <<'EOF'
+          Update the pinned Codex CLI to the newest stable release available for the
+          companion container. Keep the Compose default, all-in-one digest, native
+          binary checksums and CI fixture on the same release.
+
+          The PR checks cover the native CLI, the actual companion container, the
+          built Web image and the all-in-one image. The Docker publisher repeats the
+          integration and platform smoke tests before updating the edge tags.
+          EOF
+          )"
+          gh api --method POST "$api/pulls" \
+            --raw-field "title=Update Codex CLI to $version" --raw-field "head=$branch" \
+            --raw-field base=main --raw-field "body=$body" --jq .html_url

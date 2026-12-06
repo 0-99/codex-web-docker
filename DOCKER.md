@@ -54,7 +54,7 @@ mount that protected directory at the same absolute path in addition to
 `/run/codex`. Sharing only the alias produces a dangling link. The alias parent
 must also prevent group/other writes: use mode 0700, replacing the older 0770.
 Custom numeric UIDs must also change the daemon mount path and volume owner.
-For existing deployments, follow the [current CLI migration](#upgrading-an-existing-stack-to-cli-01720)
+For existing deployments, follow the [current CLI migration](#migrating-an-existing-stack-to-the-shared-socket-layout)
 before changing the image tag.
 
 ### Mobile Connect pairing
@@ -281,8 +281,10 @@ other cookie-based authentication gateway authorize the manifest request.
 The [example](examples/docker-compose.yml) starts both `codex-cli` and
 `codex-web`, with Compose-managed networks and volumes. No existing network,
 volume, reverse proxy or MCP credentials are required. If you already run the
-older stack, read the [migration steps](#upgrading-an-existing-stack-to-cli-01720)
-before deploying this example:
+older stack, read the [migration steps](#migrating-an-existing-stack-to-the-shared-socket-layout)
+before deploying this example. Use the example from your Web release for the
+stable image. If you use the example from `main`, set `CODEX_WEB_VERSION=edge`
+in the Compose project's `.env` to use the Web build tested with its CLI pin.
 
 
 ```sh
@@ -331,26 +333,27 @@ VPN in front of the web UI before exposing it beyond a trusted network.
 
 ### Choosing a supported CLI version
 
-Only **Codex CLI 0.172.0** is supported. The Compose example, all-in-one image,
-native test binary and real-container integration suite all target this release.
+The [pinned CLI release](test/integration/images.json) is the supported release
+for this Web revision. The Compose example, all-in-one image, native test binary
+and real-container integration suite all target that release.
 Other CLI versions may still work; they are not tested or guaranteed.
 
-The example selects `CODEX_CLI_VERSION=0.172.0` by default. Remove an older
-`CODEX_CLI_VERSION` override from the Compose project's `.env`, or update it to
-`0.172.0`. Deployments already using the 0.164.0 socket layout keep those mounts.
+The example selects the supported release by default. Remove an older
+`CODEX_CLI_VERSION` override from the Compose project's `.env`, or set it to the
+version pinned in the example. Deployments already using the 0.164.0 socket layout keep those mounts.
 Deployments using the original 0.155.1 layout also need the migration below.
 
-### Upgrading an existing stack to CLI 0.172.0
+### Migrating an existing stack to the shared socket layout
 
 CLI 0.155.1 placed the socket directly at `/run/codex/app-server.sock`.
-CLI 0.172.0 leaves a symlink there and places the physical socket in
+The supported CLI leaves a symlink there and places the physical socket in
 `/tmp/codex-daemon-1000/`. Containers have separate `/tmp` directories;
 sharing only the old volume therefore exposes the link without its target.
 
 Update an existing Docker Compose deployment as follows:
 
-1. Set `CODEX_CLI_VERSION=0.172.0` in `.env` when using the example, or set
-   the CLI image to `ghcr.io/icoretech/codex-docker:0.172.0` in your own Compose file.
+1. Use the CLI release pinned in the [example Compose file](examples/docker-compose.yml).
+   Set your own image tag or `CODEX_CLI_VERSION` override to that version.
 2. Keep `codex_socket:/run/codex` in both services and add
    `codex_daemon:/tmp/codex-daemon-1000` to **both** services.
 3. Add the top-level `codex_daemon` volume definition from the
@@ -378,7 +381,7 @@ containers so the symlink resolves.
 ## All-in-one image
 
 The optional image combines this Web build with the **same pinned CLI version**
-as the default Compose app-server (`0.172.0` at this revision). The CLI runs as UID 1000 and the Web process as UID 1001. A local Unix socket relay connects the Web user to the CLI;
+as the default Compose app-server. The CLI runs as UID 1000 and the Web process as UID 1001. A local Unix socket relay connects the Web user to the CLI;
 the CLI's protected socket target remains in the same container, so it needs no
 shared socket volume. The app-server does not expose a network port. One
 persistent volume at `/data` contains `cli/` (CLI login/history), `web/` (Web state), `workspace/`, `auth/` and `codex-web/` (installation migrations). The image maps `/workspace` and
@@ -564,8 +567,8 @@ pull the new image and recreate the web container to use it.
 
 ### App-server image compatibility checks
 
-The sole supported companion image is `ghcr.io/icoretech/codex-docker:0.172.0`.
-`test/integration/images.json` records its immutable digest and expected CLI
+[`test/integration/images.json`](test/integration/images.json) records the supported
+companion image, its immutable digest and the expected CLI
 version. The all-in-one image uses the same source digest; the native Nix/CI
 binary is checksum-pinned to the same CLI release.
 
@@ -576,7 +579,9 @@ timeouts, workspace routing, and the combined image. CI verifies the Compose
 version, fresh tmpfs socket permissions, cross-container socket links and shared
 workspace aliases. Failures block publication.
 
-To update the supported release, change the image/digest, native package checksums,
-Compose default, all-in-one version check and documentation together. Older CLI
-versions and floating `latest` images are not compatibility targets. Live OpenAI
-enrollment and phone sign-in remain outside the offline suite.
+To prepare a candidate, run `python3 scripts/update-codex-cli.py VERSION`.
+It updates the image digest, native package checksums and Compose default together.
+Review the candidate against the repository's PR checks before merging it for
+edge publishing. Older CLI versions and floating `latest` images are not
+compatibility targets. Live OpenAI enrollment and phone sign-in remain outside
+the offline suite.
