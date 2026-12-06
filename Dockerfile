@@ -1,11 +1,10 @@
 # syntax=docker/dockerfile:1.7
 
-ARG ALPINE_VERSION=3.22
-
 # The web assets and compiled server JavaScript are architecture-independent.
 # Build them once on the native GitHub runner instead of repeating this work
 # under QEMU for every target architecture.
-FROM --platform=$BUILDPLATFORM alpine:${ALPINE_VERSION} AS builder
+# Dependabot reads literal tags in FROM. It updates the three Alpine stages together.
+FROM --platform=$BUILDPLATFORM alpine:3.22.8 AS builder
 
 ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
 
@@ -43,7 +42,7 @@ RUN --mount=type=secret,id=proxy_ca \
 
 # Alpine provides Node.js 22 for every target platform, including ppc64le.
 # Compile the only native runtime dependency separately for each target.
-FROM alpine:${ALPINE_VERSION} AS production-dependencies
+FROM alpine:3.22.8 AS production-dependencies
 
 WORKDIR /opt/codex-web
 COPY package.json package-lock.json ./
@@ -67,7 +66,7 @@ RUN --mount=type=secret,id=proxy_ca \
     && npm_config_build_from_source=true npm_config_nodedir=/usr npm rebuild better-sqlite3 \
     && npm cache clean --force
 
-FROM alpine:${ALPINE_VERSION} AS runtime
+FROM alpine:3.22.8 AS runtime
 
 RUN --mount=type=secret,id=proxy_ca \
     if [ -s /run/secrets/proxy_ca ]; then export SSL_CERT_FILE=/run/secrets/proxy_ca; fi; \

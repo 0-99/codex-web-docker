@@ -3,7 +3,6 @@
 name: Smoke-test every supported platform
 
 on:
-  pull_request:
   workflow_call:
 
 jobs:

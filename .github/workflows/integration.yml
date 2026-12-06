@@ -1,7 +1,6 @@
 name: Test real Desktop and app-server offline
 
 on:
-  pull_request:
   workflow_call:
   workflow_dispatch:
 
