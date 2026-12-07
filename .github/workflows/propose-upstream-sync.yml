@@ -1,0 +1,61 @@
+name: Propose upstream sync
+
+on:
+  schedule:
+    - cron: "43 5 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency: propose-upstream-sync
+
+jobs:
+  propose:
+    if: github.repository == '0-99/codex-web-docker' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Open a PR from upstream when commits are missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          upstream=0xcaff/codex-web
+          upstream_head=0xcaff:main
+          upstream_tip="$(gh api "repos/$upstream/branches/main" --jq .commit.sha)"
+          ahead="$(gh api "$api/compare/main...0xcaff:$upstream_tip" --jq .ahead_by)"
+          [[ "$ahead" =~ ^[0-9]+$ ]]
+          if [[ "$ahead" == 0 ]]; then
+            echo 'main already includes the upstream tip.'
+            exit 0
+          fi
+
+          # The upstream branch itself is the head. GitHub updates the open PR
+          # as upstream advances, and a merge commit preserves its ancestry.
+          previous="$(gh api --paginate --method GET "$api/pulls" --raw-field state=all \
+            --raw-field base=main --raw-field "head=$upstream_head" \
+            | jq -s -r --arg upstream "$upstream" --arg tip "$upstream_tip" \
+              'flatten | .[] | select(.head.repo.full_name == $upstream and (.state == "open" or .head.sha == $tip)) | .number')"
+          if [[ -n "$previous" ]]; then
+            echo 'There is already an open PR or a PR for this upstream tip.'
+            exit 0
+          fi
+
+          body="$(cat <<'EOF'
+          Bring upstream Codex Web commits into this fork while preserving the original
+          Git history. Review the upstream changes and resolve any conflicts with the
+          fork's Docker and browser integrations before merging.
+
+          The PR checks cover the Docker platform smoke tests and offline Desktop
+          and app-server integrations. Use a merge commit so future syncs can
+          identify the upstream commits already incorporated into the fork.
+          EOF
+          )"
+          gh api --method POST "$api/pulls" \
+            --raw-field 'title=Sync upstream Codex Web' --raw-field "head=$upstream_head" \
+            --raw-field base=main --raw-field "body=$body" -F maintainer_can_modify=false --jq .html_url

@@ -1,0 +1,24 @@
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: daily
+    allow:
+      # The CLI image is pinned alongside the companion image and integration fixtures.
+      - dependency-name: alpine
+    ignore:
+      # Alpine minor releases can change the Node.js major installed by apk.
+      - dependency-name: alpine
+        update-types: [version-update:semver-major, version-update:semver-minor]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      # Review upgrades to the Docker build and publishing actions together.
+      docker-actions:
+        patterns: ["docker/*"]
+      github-actions:
+        patterns: ["actions/*"]

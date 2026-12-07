@@ -1,0 +1,29 @@
+name: Test Codex Web pull requests
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    uses: ./.github/workflows/docker-smoke.yml
+
+  integration:
+    uses: ./.github/workflows/integration.yml
+
+  pr_checks:
+    name: Codex Web PR checks
+    needs: [smoke, integration]
+    # A skipped suite must fail the aggregate check as well.
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require both test suites to pass
+        env:
+          SMOKE_RESULT: ${{ needs.smoke.result }}
+          INTEGRATION_RESULT: ${{ needs.integration.result }}
+        run: |
+          test "$SMOKE_RESULT" = success
+          test "$INTEGRATION_RESULT" = success

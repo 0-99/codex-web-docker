@@ -13,8 +13,8 @@
 
 services:
   codex-cli:
-    # Only 0.172.0 is supported and required in CI. Other versions are unverified.
-    image: ghcr.io/icoretech/codex-docker:${CODEX_CLI_VERSION:-0.172.0}
+    # The updater syncs the default from dependency-pins.json. CI tests it with this Web revision.
+    image: ghcr.io/icoretech/codex-docker:${CODEX_CLI_VERSION:-0.174.0}
     init: true
     restart: unless-stopped
     working_dir: /workspace
@@ -65,7 +65,7 @@ services:
 
   codex-web:
     # CLI-free frontend; the CLI runs only in the separate service above.
-    image: 0to99/codex-web-docker:latest
+    image: 0to99/codex-web-docker:${CODEX_WEB_VERSION:-latest}
     init: true
     restart: unless-stopped
     # Start the CLI container first, without requiring it to be healthy. The

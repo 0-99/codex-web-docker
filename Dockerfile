@@ -1,11 +1,10 @@
 # syntax=docker/dockerfile:1.7
 
-ARG ALPINE_VERSION=3.22
-
 # The web assets and compiled server JavaScript are architecture-independent.
 # Build them once on the native GitHub runner instead of repeating this work
 # under QEMU for every target architecture.
-FROM --platform=$BUILDPLATFORM alpine:${ALPINE_VERSION} AS builder
+# Dependabot reads literal tags in FROM. It updates the three Alpine stages together.
+FROM --platform=$BUILDPLATFORM alpine:3.22.8 AS builder
 
 ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
 
@@ -43,7 +42,7 @@ RUN --mount=type=secret,id=proxy_ca \
 
 # Alpine provides Node.js 22 for every target platform, including ppc64le.
 # Compile the only native runtime dependency separately for each target.
-FROM alpine:${ALPINE_VERSION} AS production-dependencies
+FROM alpine:3.22.8 AS production-dependencies
 
 WORKDIR /opt/codex-web
 COPY package.json package-lock.json ./
@@ -67,7 +66,7 @@ RUN --mount=type=secret,id=proxy_ca \
     && npm_config_build_from_source=true npm_config_nodedir=/usr npm rebuild better-sqlite3 \
     && npm cache clean --force
 
-FROM alpine:${ALPINE_VERSION} AS runtime
+FROM alpine:3.22.8 AS runtime
 
 RUN --mount=type=secret,id=proxy_ca \
     if [ -s /run/secrets/proxy_ca ]; then export SSL_CERT_FILE=/run/secrets/proxy_ca; fi; \
@@ -115,7 +114,8 @@ CMD ["node", "src/server/main.js", "--host", "0.0.0.0", "--port", "8214"]
 
 # Keep the existing, CLI-free runtime as Docker's default final stage. The
 # combined target is built explicitly with --target all-in-one.
-FROM ghcr.io/icoretech/codex-docker:0.172.0@sha256:63b8bd0fe5c407d6505d6297eb6c8ed45b24b63cbc9cb36da93e67c993756c42 AS cli
+# The updater syncs this source image and CODEX_CLI_VERSION from dependency-pins.json.
+FROM ghcr.io/icoretech/codex-docker:0.174.0@sha256:60ab1503a4f1687287f325257cacfde164df89db7a50a1136b998f1c21544823 AS cli
 
 FROM runtime AS all-in-one
 
@@ -144,7 +144,7 @@ COPY --chmod=0555 docker/all-in-one-cli.sh /opt/cli-bin/codex
 COPY --chmod=0555 docker/all-in-one-cli.sh /opt/cli-bin/codex-bootstrap
 COPY --chmod=0555 docker/all-in-one-entrypoint.sh /opt/codex-web/docker/all-in-one-entrypoint.sh
 
-ARG CODEX_CLI_VERSION=0.172.0
+ARG CODEX_CLI_VERSION=0.174.0
 RUN test "$(codex --version)" = "codex-cli ${CODEX_CLI_VERSION}"
 
 ENV PATH="/opt/cli-bin:${PATH}" CODEX_ALL_IN_ONE=1 CODEX_WEB_MIGRATIONS_DIR=/data/codex-web CODEX_HOME=/home/node/.codex-cli \

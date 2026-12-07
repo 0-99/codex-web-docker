@@ -1,0 +1,217 @@
+# Run from the default branch and verify a Docker-only Dependabot PR using GitHub metadata.
+# Only the three Alpine tags may change. The CLI pin, workflows and lockfile stay under review.
+# The GITHUB_TOKEN merge does not trigger push CI, so dispatch the existing publisher explicitly.
+
+name: Merge Dependabot base image updates
+
+on:
+  workflow_run:
+    # Match the top-level name in docker-checks.yml. The verify step also checks its path.
+    workflows: [Test Codex Web pull requests]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  verify:
+    name: Verify Dependabot PR and required test suites
+    # Limit automatic merges and publishing to this repository. The actor login
+    # filters completed runs early. The verification step checks PR and commit ownership.
+    if: >-
+      github.repository == '0-99/codex-web-docker' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]' &&
+      github.event.workflow_run.head_repository.id == github.event.repository.id
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      number: ${{ steps.verify.outputs.number }}
+      head: ${{ steps.verify.outputs.head }}
+      base: ${{ steps.verify.outputs.base }}
+    steps:
+      # This workflow runs from the default branch. It uses neither a PR checkout nor
+      # artifacts from the test workflow, which ran with code from the PR.
+      - name: Verify the exact tested commit
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import base64
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          # GitHub.com REST account ID for dependabot[bot], the expected PR and commit author.
+          dependabot_id = 49699333
+          repo = os.environ["GITHUB_REPOSITORY"]
+          owner, name = repo.split("/", 1)
+          event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+          run = event["workflow_run"]
+
+          def api(path, **fields):
+              args = ["gh", "api", "--method", "GET", f"repos/{repo}/{path}"]
+              for key, value in fields.items():
+                  args.extend(["--raw-field", f"{key}={value}"])
+              return json.loads(subprocess.check_output(args))
+
+          def skip(message):
+              print(message)
+              sys.exit(0)
+
+          # workflow_run matches by display name. Confirm the exact workflow file too.
+          if run["path"] != ".github/workflows/docker-checks.yml":
+              skip("Only the repository Docker test workflow can authorize a merge.")
+
+          branch = run["head_branch"]
+          head = run["head_sha"]
+          # Dependabot uses this prefix for the docker ecosystem in dependabot.yml.
+          # The PR and commit account checks below establish provenance.
+          if not branch.startswith("dependabot/docker/"):
+              skip("Only Docker base image updates are eligible.")
+
+          # main is the only merge target. The publishing workflow also runs from main.
+          candidates = api("pulls", state="open", head=f"{owner}:{branch}", base="main")
+          if len(candidates) != 1:
+              skip("The tested branch does not identify a single open PR into main.")
+
+          pr = candidates[0]
+          repo_id = event["repository"]["id"]
+          if (pr["user"]["id"] != dependabot_id or pr["draft"]
+              or pr["head"]["repo"]["id"] != repo_id
+              or pr["base"]["repo"]["id"] != repo_id or pr["base"]["ref"] != "main"
+              or pr["head"]["ref"] != branch or pr["head"]["sha"] != head):
+              skip("The open PR does not match the Dependabot workflow run.")
+
+          base = api("branches/main")["commit"]["sha"]
+          # Compare fixed SHAs so a push during verification cannot change which
+          # commits or files are checked. Collect every page, even for large PRs.
+          pages = json.loads(subprocess.check_output([
+              "gh", "api", "--method", "GET", "--paginate", "--slurp",
+              f"repos/{repo}/compare/{base}...{head}", "--raw-field", "per_page=100",
+          ]))
+          comparison = pages[0]
+          if (comparison["status"] != "ahead"
+              or comparison["merge_base_commit"]["sha"] != base):
+              skip("The tested PR commit is not based on the current main.")
+
+          commits = [commit for page in pages for commit in page["commits"]]
+          commit_shas = {commit["sha"] for commit in commits}
+          if (len(commit_shas) != len(commits) or len(commits) != comparison["ahead_by"]
+              or head not in commit_shas):
+              skip("GitHub did not return the complete set of commits for the tested PR.")
+
+          # GitHub returns the file list for the entire comparison on the first page.
+          if [(item["filename"], item["status"]) for item in comparison["files"]] != [
+              ("Dockerfile", "modified")
+          ]:
+              skip("Only changes to the existing Dockerfile are eligible.")
+
+          # A valid signature can come from a contributor's key. Use GitHub's
+          # documented signing-key flag to verify that GitHub signed each commit.
+          signature_query = """
+          query($owner: String!, $name: String!, $sha: GitObjectID!) {
+            repository(owner: $owner, name: $name) {
+              object(oid: $sha) {
+                ... on Commit { signature { isValid wasSignedByGitHub } }
+              }
+            }
+          }
+          """
+          for commit in commits:
+              sha = commit["sha"]
+              if (commit["author"] or {}).get("id") != dependabot_id:
+                  skip(f"Commit {sha} was not authored by Dependabot.")
+
+              signing_result = json.loads(subprocess.check_output([
+                  "gh", "api", "graphql", "--raw-field", f"query={signature_query}",
+                  "--raw-field", f"owner={owner}", "--raw-field", f"name={name}",
+                  "--raw-field", f"sha={sha}",
+              ]))
+              signed_commit = signing_result["data"]["repository"]["object"] or {}
+              signature = signed_commit.get("signature") or {}
+              if not (signature.get("isValid") and signature.get("wasSignedByGitHub")):
+                  skip(f"Commit {sha} does not have a verified GitHub signature.")
+
+          def dockerfile_at(sha):
+              return base64.b64decode(api("contents/Dockerfile", ref=sha)["content"])
+
+          def split_alpine_versions(dockerfile):
+              # Preserve every byte except the tags on the expected Alpine stages.
+              pattern = (
+                  rb"(?m)^(FROM (?:--platform=\$BUILDPLATFORM )?alpine:)"
+                  rb"([0-9]+\.[0-9]+\.[0-9]+)"
+                  rb"(?= AS (?:builder|production-dependencies|runtime)\r?$)"
+              )
+              versions = [
+                  tuple(map(int, match[2].split(b".")))
+                  for match in re.finditer(pattern, dockerfile)
+              ]
+              if len(versions) != 3 or len(set(versions)) != 1:
+                  skip("All three Alpine stages must use the same release tag.")
+              return re.sub(pattern, rb"\g<1><version>", dockerfile), versions[0]
+
+          base_file, old_version = split_alpine_versions(dockerfile_at(base))
+          head_file, new_version = split_alpine_versions(dockerfile_at(head))
+          if (base_file != head_file or old_version[:2] != new_version[:2]
+              or new_version <= old_version):
+              skip("Only a patch upgrade within the current Alpine release branch is eligible.")
+
+          # A successful run may contain skipped jobs. Require the explicit
+          # aggregate from this exact attempt, including when jobs are paginated.
+          checks_path = f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs"
+          check_results = subprocess.check_output([
+              "gh", "api", "--method", "GET", "--paginate",
+              f"repos/{repo}/{checks_path}", "--raw-field", "per_page=100",
+              "--jq", '.jobs[] | select(.name == "Codex Web PR checks") | .conclusion',
+          ], text=True).splitlines()
+          if check_results != ["success"]:
+              skip("The Codex Web PR checks job must pass.")
+
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+              print(f"number={pr['number']}", f"head={head}", f"base={base}", sep="\n", file=output)
+          PY
+
+  merge:
+    name: Squash merge and trigger Docker publishing
+    needs: verify
+    if: needs.verify.outputs.head != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: read
+    steps:
+      - name: Merge the verified commit and publish from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.verify.outputs.number }}
+          PR_HEAD: ${{ needs.verify.outputs.head }}
+          PR_BASE: ${{ needs.verify.outputs.base }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$(gh api "repos/${GITHUB_REPOSITORY}/branches/main" --jq '.commit.sha')" != "$PR_BASE" ]] ||
+             [[ "$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.base.ref')" != 'main' ]]; then
+            echo 'The target changed since verification.'
+            exit 0
+          fi
+
+          # GitHub atomically checks the PR head SHA and applies branch protections.
+          merge_sha=$(gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/merge" \
+            --raw-field "sha=$PR_HEAD" --raw-field merge_method=squash \
+            | jq -er 'select(.merged == true).sha')
+
+          # Dispatch the publisher from main and bind it to the resulting merge commit.
+          gh workflow run docker.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            --field "dependabot_merge_sha=$merge_sha"

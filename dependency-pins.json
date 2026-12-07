@@ -1,0 +1,20 @@
+{
+  "packages": {
+    "codex-cli": {
+      "version": "0.174.0",
+      "container": {
+        "repository": "ghcr.io/icoretech/codex-docker",
+        "digest": "sha256:60ab1503a4f1687287f325257cacfde164df89db7a50a1136b998f1c21544823"
+      },
+      "npm": {
+        "package": "@openai/codex",
+        "checksums": {
+          "darwin-arm64": "sha256-5aG2eyELEuGenEsubUcYkAvxHCgH6JP1DhjH/skwxUM=",
+          "darwin-x64": "sha256-yE87hVwrKC+YgwlEura/Jq+JvMRG4pbDhPIcS/4PGks=",
+          "linux-arm64": "sha256-8x42hyJq2IG3RtrgDYOYwAiDxpTGm1+Gcrzx7wU0tPI=",
+          "linux-x64": "sha256-jlyOFTJsN3qT5PxxMSDf48O7DylYLsidBTrIw2+ykFI="
+        }
+      }
+    }
+  }
+}

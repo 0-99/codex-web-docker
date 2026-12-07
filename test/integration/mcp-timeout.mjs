@@ -3,7 +3,7 @@ import test from "node:test";
 import { appServerFixture, rpcSocket, until } from "./support.mjs";
 
 test(
-  "CLI 0.172.0 completes a local turn after an MCP startup timeout",
+  "The supported CLI completes a local turn after an MCP startup timeout",
   { timeout: 90_000 },
   async (t) => {
     assert.equal(process.env.CODEX_TEST_NETWORK_ISOLATED, "1");
