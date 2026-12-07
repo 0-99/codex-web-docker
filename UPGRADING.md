@@ -279,8 +279,8 @@ the integration and smoke suites again before pushing `edge` and
 Both workflows use GitHub's built-in token. Enable **Allow GitHub Actions to
 create and approve pull requests** in the fork's Actions settings to allow PR
 creation. GitHub may ask for approval to start the checks on workflow-created
-PRs. Enable scheduled workflows in the Actions tab if GitHub disabled them for
-the fork. Both workflows can also be started manually there.
+PRs. To check for updates immediately, run either workflow manually from the
+Actions tab on `main`.
 
 ### Upstream upgrade candidate prepared on 2026-10-18
 
