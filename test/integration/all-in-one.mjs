@@ -62,6 +62,7 @@ test(
     const image = process.env.CODEX_TEST_ALL_IN_ONE_IMAGE_REF;
     const anchor = process.env.CODEX_TEST_NETWORK_CONTAINER;
     assert.ok(image && anchor);
+    const pinnedCliVersion = dependencyPins.packages["codex-cli"].version;
     const cleanup = fixtureCleanup(t);
     const localBridge = process.env.CODEX_TEST_LOCAL_BRIDGE === "1";
     // GitHub's shared runners deny unprivileged mount namespaces. The local
@@ -191,6 +192,17 @@ test(
         ref,
       ]);
     const previousImage = process.env.CODEX_TEST_PREVIOUS_ALL_IN_ONE_IMAGE_REF;
+    // The pinned migration fixture predates the current CLI. Its OCI label
+    // records the CLI version that the legacy image was built and checked with.
+    const initialCliVersion = previousImage
+      ? docker([
+          "image",
+          "inspect",
+          "--format",
+          '{{ index .Config.Labels "org.opencontainers.image.codex-cli-version" }}',
+          previousImage,
+        ])
+      : pinnedCliVersion;
     startImage(previousImage || image);
     cleanup(() => docker(["rm", "-f", name]));
     const startFixture = () => {
@@ -257,7 +269,8 @@ test(
     );
     assert.equal(
       docker(["exec", name, "codex", "--version"]),
-      `codex-cli ${dependencyPins.packages["codex-cli"].version}`,
+      `codex-cli ${initialCliVersion}`,
+      "The starting image must contain its expected CLI version",
     );
     assert.equal(docker(["exec", "--user", "node", name, "id", "-u"]), "1000");
     await until(
@@ -552,6 +565,11 @@ test(
       },
       "combined runtime after restart",
       60_000,
+    );
+    assert.equal(
+      docker(["exec", name, "codex", "--version"]),
+      `codex-cli ${pinnedCliVersion}`,
+      "The image under test must contain the pinned CLI version",
     );
     docker([
       "exec",
