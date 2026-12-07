@@ -333,7 +333,7 @@ VPN in front of the web UI before exposing it beyond a trusted network.
 
 ### Choosing a supported CLI version
 
-The [pinned CLI release](test/integration/images.json) is the supported release
+The [pinned CLI release](dependency-pins.json) is the supported release
 for this Web revision. The Compose example, all-in-one image, native test binary
 and real-container integration suite all target that release.
 Other CLI versions may still work; they are not tested or guaranteed.
@@ -567,10 +567,9 @@ pull the new image and recreate the web container to use it.
 
 ### App-server image compatibility checks
 
-[`test/integration/images.json`](test/integration/images.json) records the supported
-companion image, its immutable digest and the expected CLI
-version. The all-in-one image uses the same source digest; the native Nix/CI
-binary is checksum-pinned to the same CLI release.
+[`dependency-pins.json`](dependency-pins.json) records the supported CLI version,
+companion image digest and native package checksums. The all-in-one image uses
+the same source digest, and Nix and CI use the recorded native checksums.
 
 Required integration checks cover chat creation, saved history, restart/reconnect,
 mobile layout, reload and offline pairing using both the native binary and the
@@ -580,7 +579,7 @@ version, fresh tmpfs socket permissions, cross-container socket links and shared
 workspace aliases. Failures block publication.
 
 To prepare a candidate, run `python3 scripts/update-codex-cli.py VERSION`.
-It updates the image digest, native package checksums and Compose default together.
+It updates the shared pin and syncs the Docker and Compose defaults.
 Review the candidate against the repository's PR checks before merging it for
 edge publishing. Older CLI versions and floating `latest` images are not
 compatibility targets. Live OpenAI enrollment and phone sign-in remain outside

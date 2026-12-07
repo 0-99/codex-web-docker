@@ -15,7 +15,7 @@ a browser frontend for codex desktop, running on a machine you control.
 > default. Static assets, navigation, uploads, and WebSockets use the configured
 > path automatically.
 > The [example Compose file](examples/docker-compose.yml) provides a standalone stack.
-> Its default [pinned CLI release](test/integration/images.json) is the sole supported
+> Its default [pinned CLI release](dependency-pins.json) is the sole supported
 > and required CI target for that Web revision.
 > Use the example from the Web release you deploy. With the example from
 > `main`, set `CODEX_WEB_VERSION=edge` in the Compose project's `.env` to pair

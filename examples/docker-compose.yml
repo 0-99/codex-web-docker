@@ -13,7 +13,7 @@
 
 services:
   codex-cli:
-    # CI tests the default release with this Web revision.
+    # The updater syncs the default from dependency-pins.json. CI tests it with this Web revision.
     image: ghcr.io/icoretech/codex-docker:${CODEX_CLI_VERSION:-0.174.0}
     init: true
     restart: unless-stopped

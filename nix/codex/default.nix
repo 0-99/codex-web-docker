@@ -4,41 +4,25 @@
   ...
 }:
 let
-  systems = [
-    "aarch64-darwin"
-    "x86_64-darwin"
-    "aarch64-linux"
-    "x86_64-linux"
-  ];
+  pins = builtins.fromJSON (builtins.readFile ../../dependency-pins.json);
+  cli = pins.packages."codex-cli";
+  npmPlatforms = {
+    aarch64-darwin = "darwin-arm64";
+    x86_64-darwin = "darwin-x64";
+    aarch64-linux = "linux-arm64";
+    x86_64-linux = "linux-x64";
+  };
 in
-flake-utils.lib.eachSystem systems (
+flake-utils.lib.eachSystem (builtins.attrNames npmPlatforms) (
   system:
   let
     pkgs = import nixpkgs { inherit system; };
-    version = "0.174.0";
-    platform =
-      {
-        aarch64-darwin = {
-          npm = "darwin-arm64";
-          hash = "sha256-5aG2eyELEuGenEsubUcYkAvxHCgH6JP1DhjH/skwxUM=";
-        };
-        x86_64-darwin = {
-          npm = "darwin-x64";
-          hash = "sha256-yE87hVwrKC+YgwlEura/Jq+JvMRG4pbDhPIcS/4PGks=";
-        };
-        aarch64-linux = {
-          npm = "linux-arm64";
-          hash = "sha256-8x42hyJq2IG3RtrgDYOYwAiDxpTGm1+Gcrzx7wU0tPI=";
-        };
-        x86_64-linux = {
-          npm = "linux-x64";
-          hash = "sha256-jlyOFTJsN3qT5PxxMSDf48O7DylYLsidBTrIw2+ykFI=";
-        };
-      }
-      .${system};
+    inherit (cli) version;
+    npmPlatform = npmPlatforms.${system};
+    archiveName = builtins.baseNameOf cli.npm.package;
     src = pkgs.fetchurl {
-      url = "https://registry.npmjs.org/@openai/codex/-/codex-${version}-${platform.npm}.tgz";
-      hash = platform.hash;
+      url = "https://registry.npmjs.org/${cli.npm.package}/-/${archiveName}-${version}-${npmPlatform}.tgz";
+      hash = cli.npm.checksums.${npmPlatform};
     };
   in
   {

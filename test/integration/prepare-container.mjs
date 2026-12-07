@@ -2,17 +2,18 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import dependencyPins from "../../dependency-pins.json" with { type: "json" };
 
 const selected = process.argv[2];
-const config = JSON.parse(
-  await fs.readFile(new URL("./images.json", import.meta.url), "utf8"),
-);
 assert.equal(
   selected,
   "supported",
   "Only the current CLI is a supported target",
 );
-const { image, digest: expectedDigest, expectedCliVersion } = config[selected];
+const { version: expectedCliVersion, container } =
+  dependencyPins.packages["codex-cli"];
+const image = `${container.repository}:${expectedCliVersion}`;
+const digest = `${container.repository}@${container.digest}`;
 function docker(args) {
   return execFileSync("docker", args, {
     encoding: "utf8",
@@ -39,16 +40,7 @@ const cli = compose.services["codex-cli"];
 assert.equal(
   cli.image,
   image,
-  "Example Compose must select the supported image from images.json",
-);
-const dockerfile = await fs.readFile("Dockerfile", "utf8");
-assert.ok(
-  dockerfile.includes(`FROM ${image}@${expectedDigest.split("@")[1]} AS cli`),
-  "All-in-one CLI source must use the supported immutable digest",
-);
-assert.ok(
-  dockerfile.includes(`ARG CODEX_CLI_VERSION=${expectedCliVersion}`),
-  "All-in-one CLI version check must match the supported image",
+  "Example Compose must select the supported image from dependency-pins.json",
 );
 assert.deepEqual(cli.command, [
   "app-server",
@@ -77,12 +69,10 @@ assert.deepEqual(security, ["seccomp=unconfined", "systempaths=unconfined"]);
 const securityArgs = security.flatMap((option) => ["--security-opt", option]);
 docker(["pull", image]);
 const inspected = JSON.parse(docker(["image", "inspect", image]))[0];
-const digest = inspected.RepoDigests.find((ref) =>
-  ref.startsWith("ghcr.io/icoretech/codex-docker@sha256:"),
+assert.ok(
+  inspected.RepoDigests.includes(digest),
+  "Supported image tag changed digest",
 );
-assert.ok(digest, "Record an immutable pulled image reference");
-if (expectedDigest)
-  assert.equal(digest, expectedDigest, "Supported image tag changed digest");
 const version = docker([
   "run",
   "--rm",
@@ -91,8 +81,7 @@ const version = docker([
   digest,
   "--version",
 ]);
-if (expectedCliVersion)
-  assert.equal(version, `codex-cli ${expectedCliVersion}`);
+assert.equal(version, `codex-cli ${expectedCliVersion}`);
 console.log(`${selected}: ${image}\nDigest: ${digest}\n${version}`);
 // Exercise the example's fresh volumes with the image's default user. These
 // probes have no network, account credentials or model requests.

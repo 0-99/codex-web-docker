@@ -38,11 +38,14 @@ Target the latest published stable Codex CLI, independently of the CLI bundled
 with the Desktop archive. Only that release is supported; other versions may
 work without a support guarantee.
 
-Update `nix/codex/default.nix` with that version and verified package checksums
-for all four platforms. Update `test/integration/images.json` with the companion
-image's immutable digest and actual CLI version, and use the same image/digest
-and version check in the all-in-one Docker target. Keep the Compose default,
-workflow labels, smoke assertions, README and DOCKER.md consistent.
+Run `python3 scripts/update-codex-cli.py VERSION` to update the version, companion
+image digest and four native package checksums in `dependency-pins.json`. Nix and
+CI read the Codex CLI entry directly. The updater syncs the Dockerfile and
+standalone Compose defaults from that entry.
+
+After editing the pin directly, run `python3 scripts/update-codex-cli.py --sync`
+to refresh the derived values. CI uses `--check` to detect mismatches before
+building the image. Both commands work offline.
 
 ## porting over patches
 
@@ -168,8 +171,8 @@ separate eight-second deadline.
 Failure screenshots, HTML, visible text and requested routes are retained as
 built-image browser artifacts, including failures before the folder picker.
 
-The sole required container is recorded as `supported` in
-`test/integration/images.json`.
+The required container is recorded under `packages["codex-cli"]` in
+`dependency-pins.json`.
 The workflow executes the pulled image with its normal entrypoint and verifies
 its digest and CLI version; it does not substitute a host binary. The image runs
 as the runner UID with a fresh test home and the repository mounted at the
@@ -194,7 +197,7 @@ workspace aliases on a fresh named volume. Integration containers use the
 example's CLI security options. Account homes stay separate.
 
 `.github/workflows/integration.yml` prepares the actual Desktop and downloads
-the checksum-pinned CLI package read from `nix/codex/default.nix`. The binary
+the checksum-pinned CLI package specified by `dependency-pins.json`. The binary
 and companion image target the same stable release. It then starts a new Linux
 network namespace with loopback as its only interface. Tests fail closed if
 they are invoked without that isolation. Downloads and browser installation

@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import test from "node:test";
 import fs from "node:fs/promises";
 import path from "node:path";
+import dependencyPins from "../../dependency-pins.json" with { type: "json" };
 import {
   appServerFixture,
   childProcess,
@@ -38,10 +39,8 @@ test(
       env: { ...process.env, CODEX_HOME: versionHome },
       timeout: 30000,
     }).trim();
-    const { supported } = JSON.parse(
-      await fs.readFile(new URL("./images.json", import.meta.url), "utf8"),
-    );
-    assert.equal(version, `codex-cli ${supported.expectedCliVersion}`);
+    const expectedCliVersion = dependencyPins.packages["codex-cli"].version;
+    assert.equal(version, `codex-cli ${expectedCliVersion}`);
     const accessToken = token();
     const backendOrigin = "https://workspace.example.invalid";
     const server = await appServerFixture(t, {
@@ -102,7 +101,7 @@ test(
     });
     assert.equal(requirements.requirements, null);
     const client = {
-      appServerVersion: supported.expectedCliVersion,
+      appServerVersion: expectedCliVersion,
       getAuthToken: async () =>
         (
           await rpc.call("getAuthStatus", {

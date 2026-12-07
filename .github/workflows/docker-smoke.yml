@@ -193,7 +193,7 @@ jobs:
             --security-opt seccomp=unconfined --security-opt systempaths=unconfined \
             -v codex-all-data:/data "$image"
           test "$(docker inspect --format '{{len .Mounts}}' "$container")" = 1
-          expected_cli_version="$(jq -er '.supported.expectedCliVersion' test/integration/images.json)"
+          expected_cli_version="$(jq -er '.packages["codex-cli"].version' dependency-pins.json)"
           test "$(docker exec "$container" codex --version)" = "codex-cli $expected_cli_version"
           for attempt in {1..60}; do
             if docker exec "$container" /bin/sh -ec 'test -S /run/codex/app-server.sock && wget -Y off -q -O /dev/null http://127.0.0.1:8214/'; then break; fi

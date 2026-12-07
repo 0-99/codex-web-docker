@@ -56,7 +56,7 @@ jobs:
           if [[ -z "$existing_ref" ]]; then
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git add -- Dockerfile examples/docker-compose.yml nix/codex/default.nix test/integration/images.json
+            git add -- dependency-pins.json Dockerfile examples/docker-compose.yml
             git commit -m "Update Codex CLI to $version"
             gh auth setup-git
             git push origin "HEAD:refs/heads/$branch"
@@ -64,8 +64,8 @@ jobs:
 
           body="$(cat <<'EOF'
           Update the pinned Codex CLI to the newest stable release available for the
-          companion container. Keep the Compose default, all-in-one digest, native
-          binary checksums and CI fixture on the same release.
+          companion container. Update its image digest and native package checksums
+          in dependency-pins.json, then sync the Docker and Compose defaults.
 
           The PR checks cover the native CLI, the actual companion container, the
           built Web image and the all-in-one image. The Docker publisher repeats the

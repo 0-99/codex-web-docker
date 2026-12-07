@@ -1,7 +1,0 @@
-{
-  "supported": {
-    "image": "ghcr.io/icoretech/codex-docker:0.174.0",
-    "digest": "ghcr.io/icoretech/codex-docker@sha256:60ab1503a4f1687287f325257cacfde164df89db7a50a1136b998f1c21544823",
-    "expectedCliVersion": "0.174.0"
-  }
-}

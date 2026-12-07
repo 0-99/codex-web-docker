@@ -114,6 +114,7 @@ CMD ["node", "src/server/main.js", "--host", "0.0.0.0", "--port", "8214"]
 
 # Keep the existing, CLI-free runtime as Docker's default final stage. The
 # combined target is built explicitly with --target all-in-one.
+# The updater syncs this source image and CODEX_CLI_VERSION from dependency-pins.json.
 FROM ghcr.io/icoretech/codex-docker:0.174.0@sha256:60ab1503a4f1687287f325257cacfde164df89db7a50a1136b998f1c21544823 AS cli
 
 FROM runtime AS all-in-one
