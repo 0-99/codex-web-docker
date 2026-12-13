@@ -122,6 +122,9 @@ flake-utils.lib.eachSystem systems (
             echo "Installing server and package metadata"
             cp package.json README.md "$packageOut/"
             cp -r src/server "$packageOut/src/"
+            # The backend always serves the Web runtime assets. Keep the
+            # socket helper beside the same production dependencies.
+            cp -r docker "$packageOut/"
             find "$packageOut/src/server" -type f ! -name '*.js' -delete
 
             echo "Installing upstream app"
@@ -143,11 +146,10 @@ flake-utils.lib.eachSystem systems (
         codex_remote_proxy = pkgs.writeShellApplication {
           name = "codex_remote_proxy";
           runtimeInputs = [
-            codex
-            pkgs.bash
+            nodejs
             pkgs.coreutils
-            pkgs.websocat
           ];
+          runtimeEnv.CODEX_WEB_PROXY = "${self.packages.${system}.default}/lib/node_modules/codex-web/docker/codex-app-server-proxy.mjs";
           text = builtins.readFile ./scripts/codex_remote_proxy;
         };
       };

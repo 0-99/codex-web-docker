@@ -1,13 +1,19 @@
 import readline from "node:readline";
 import { WebSocket } from "ws";
 
-// Only transport failures before the first Desktop request is forwarded are retryable.
+// A new transport may replay the initial read, never an interactive session.
 export class StartupConnectionError extends Error {}
 
 // Desktop's startup helper speaks a small JSONL protocol without initialize.
 // The external server speaks regular RPC. Keep this short-lived connection
 // independent of chat recovery. The caller reports startup attempts separately.
-export async function startupRpc(connection, args, handshakeTimeout, maxPayload) {
+export async function startupRpc(
+  connection,
+  args,
+  handshakeTimeout,
+  maxPayload,
+  session,
+) {
   const print = args.includes("--print-startup-config");
   const info = args.indexOf("--startup-client-info");
   const clientInfo =
@@ -21,6 +27,18 @@ export async function startupRpc(connection, args, handshakeTimeout, maxPayload)
   const pending = new Map();
   let nextId = 0;
   let input;
+  let invalidFrame = false;
+  let canRetryRead = !args.includes("--startup-sign-out");
+  function disconnected(method) {
+    // Invalid frames (including oversized replies) need a configuration fix.
+    // Reconnecting with identical limits would only repeat the failure.
+    const retry =
+      !invalidFrame &&
+      (method === "initialize" ||
+        (method === "configRequirements/read" && canRetryRead));
+    const Failure = retry ? StartupConnectionError : Error;
+    return new Failure("Startup connection closed");
+  }
   function send(message) {
     socket.send(JSON.stringify(message));
   }
@@ -28,21 +46,22 @@ export async function startupRpc(connection, args, handshakeTimeout, maxPayload)
     process.stdout.write(JSON.stringify(message) + "\n");
   }
   function call(method, params) {
-    if (socket.readyState !== WebSocket.OPEN)
-      throw new Error("Startup connection closed");
+    if (socket.readyState !== WebSocket.OPEN) throw disconnected(method);
     return new Promise((resolve, reject) => {
       const id = ++nextId;
       // Bound the initial exchange just like the normal relay. Interactive
       // OAuth requests can wait for the user and have a separate cancellation.
       const timer =
-        method === "initialize" || method === "configRequirements/read" || method === "account/logout"
+        method === "initialize" ||
+        method === "configRequirements/read" ||
+        method === "account/logout"
           ? setTimeout(() => socket.terminate(), handshakeTimeout)
           : undefined;
       pending.set(id, {
         resolve,
         reject,
         timer,
-        errorType: method === "initialize" ? StartupConnectionError : Error,
+        method,
       });
       send({ id, method, params });
     });
@@ -52,6 +71,7 @@ export async function startupRpc(connection, args, handshakeTimeout, maxPayload)
     try {
       packet = JSON.parse(String(raw));
     } catch {
+      invalidFrame = true;
       socket.terminate();
       return;
     }
@@ -74,13 +94,16 @@ export async function startupRpc(connection, args, handshakeTimeout, maxPayload)
   socket.on("close", () => {
     for (const request of pending.values()) {
       clearTimeout(request.timer);
-      request.reject(new request.errorType("Startup connection closed"));
+      request.reject(disconnected(request.method));
     }
     pending.clear();
     input?.close();
     process.stdin.pause();
   });
-  socket.on("error", () => socket.terminate());
+  socket.on("error", (error) => {
+    if (error.code?.startsWith("WS_ERR_")) invalidFrame = true;
+    socket.terminate();
+  });
   try {
     await new Promise((resolve, reject) => {
       socket.once("open", resolve);
@@ -99,7 +122,19 @@ export async function startupRpc(connection, args, handshakeTimeout, maxPayload)
     const version = init.result?.userAgent?.match(/^[^/\s]+\/([^\s]+)/)?.[1];
     async function requirements() {
       const reply = await call("configRequirements/read", {});
-      if (reply.error) return { error: reply.error };
+      if (reply.error) {
+        // Preserve structured auth, policy and compatibility errors for Desktop.
+        // Retry only transient reads, using the same counter as initialize.
+        const { code, data } = reply.error;
+        if (
+          canRetryRead &&
+          ((code === -32603 && data == null) ||
+            data?.errorCode === "Timeout" ||
+            [408, 429, 500, 502, 503, 504].includes(data?.statusCode))
+        )
+          throw new StartupConnectionError("Temporary startup policy failure");
+        return { error: reply.error };
+      }
       const appServerVersion = reply.result?.appServerVersion ?? version;
       if (
         !appServerVersion ||
@@ -115,10 +150,6 @@ export async function startupRpc(connection, args, handshakeTimeout, maxPayload)
       }
       return output(await requirements());
     }
-    input = readline.createInterface({
-      input: process.stdin,
-      crlfDelay: Infinity,
-    });
     async function respond({ id, method, params }) {
       if (method === "configRequirements/read") {
         const reply = await requirements();
@@ -145,14 +176,33 @@ export async function startupRpc(connection, args, handshakeTimeout, maxPayload)
         });
       }
     }
-    // A caller can close stdin immediately after requesting the policy.
-    // Drain its response before tearing down the transport.
+    // Desktop waits for the first policy response before any interaction.
+    // A one-shot caller may already have closed stdin by the next attempt.
+    async function initialRead({ id, method }) {
+      session.read = { id, method };
+      await respond(session.read);
+      delete session.read;
+      canRetryRead = false;
+    }
+    if (session.read) await initialRead(session.read);
+    if (process.stdin.readableEnded) return;
+    input = readline.createInterface({
+      input: process.stdin,
+      crlfDelay: Infinity,
+    });
     const active = new Set();
     let failure;
     for await (const line of input) {
       if (!line) continue;
+      const request = JSON.parse(line);
+      if (canRetryRead && request.method === "configRequirements/read") {
+        await initialRead(request);
+        continue;
+      }
+      // Never replay a login, cancellation, or read after an interactive RPC.
       // A cancellation must be able to overtake a pending login.
-      const task = respond(JSON.parse(line))
+      canRetryRead = false;
+      const task = respond(request)
         .catch((error) => {
           failure = error;
           socket.terminate();
@@ -163,6 +213,7 @@ export async function startupRpc(connection, args, handshakeTimeout, maxPayload)
     await Promise.all(active);
     if (failure) throw failure;
   } finally {
+    input?.close();
     socket.terminate();
   }
 }

@@ -103,17 +103,18 @@ function handleRetryExhaustion() {
 }
 
 if (args.includes("--startup-oauth") || args.includes("--print-startup-config")) {
-  // Report the wait independently of chat readiness. Only failures before
-  // forwarding Desktop requests may be retried, never a login or logout.
+  // Desktop sends the first policy request once. Keep its JSONL identity
+  // across socket attempts, without retaining credentials or OAuth commands.
+  const session = {};
   const startupStatus = createStatusReporter(undefined, { startup: true });
   for (let attempt = 1; ; attempt++) {
     try {
       startupStatus.update("connecting", { attempt: attempt - 1 });
-      await startupRpc(connection, args, handshakeTimeout, maxPayload);
+      await startupRpc(connection, args, handshakeTimeout, maxPayload, session);
       break;
     } catch (error) {
       if (!(error instanceof StartupConnectionError)) {
-        startupStatus.update("failed", { failureKind: "relay-disconnected" });
+        startupStatus.update("failed", { failureKind: "startup-policy" });
         await startupStatus.close();
         fail("could not read startup requirements from the configured app-server", 1);
       }

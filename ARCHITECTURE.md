@@ -95,6 +95,10 @@ The startup helper and chat proxy report states over authenticated loopback TCP
 connections created by the backend. The helper owns the initial retry countdown.
 Its normal exit leaves the panel waiting for the chat relay. On exhaustion the
 backend records the terminal state before Desktop can start a fallback helper.
+Only the initial policy read may be replayed after initialization. The managed
+bootstrap stops on permanent failure instead of invoking Desktop's headless
+recovery dialog. It keeps a validated gateway URL in memory during login and
+offers it via a same-origin POST under the existing Web authentication hook.
 The backend passes its ephemeral port and random token through
 `CODEX_WEB_STATUS_ADDRESS`, never included in the public status snapshot.
 Status clients receive only phases, counts and timing, not RPC payloads or

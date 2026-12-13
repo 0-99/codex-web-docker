@@ -202,3 +202,22 @@ test("startup hands the panel to the chat relay without a disconnect or prematur
   const ready = await waitFor(f.snapshot, "ready");
   assert.ok(!ready.history.some(({ phase }) => phase === "failed"));
 });
+
+test("the Nix socket enables managed startup only with its proxy", async (t) => {
+  for (const [command, enabled] of [["codex", false], ["codex_remote_proxy", true]]) {
+    await t.test(command, async (t) => {
+      const previousCli = process.env.CODEX_CLI_PATH;
+      const previousSocket = process.env.CODEX_UNIX_SOCKET;
+      t.after(() => {
+        if (previousCli === undefined) delete process.env.CODEX_CLI_PATH;
+        else process.env.CODEX_CLI_PATH = previousCli;
+        if (previousSocket === undefined) delete process.env.CODEX_UNIX_SOCKET;
+        else process.env.CODEX_UNIX_SOCKET = previousSocket;
+      });
+      process.env.CODEX_UNIX_SOCKET = "/tmp/codex.sock";
+      process.env.CODEX_CLI_PATH = "/bin/" + command;
+      const runtime = await start(t, false);
+      assert.equal((await runtime.snapshot()).enabled, enabled);
+    });
+  }
+});

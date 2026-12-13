@@ -112,10 +112,13 @@ cd /tmp/codex-app-server
 codex app-server --listen unix://codex-app-server.sock
 ```
 
-then run `codex-web` with the proxy helper:
+then run `codex-web` with the proxy helper. The fork uses the same Unix
+socket for startup policy, gateway sign-in and chat. Set `CODEX_UNIX_SOCKET`
+to the absolute socket path. The existing `CODEX_BUFFER_SIZE` remains the
+fallback for `CODEX_APP_SERVER_MAX_PAYLOAD`.
 
 ```bash
-nix shell github:0xcaff/codex-web github:0xcaff/codex-web#codex_remote_proxy -c bash -lc '
+nix shell github:0-99/codex-web-docker github:0-99/codex-web-docker#codex_remote_proxy -c bash -lc '
   export CODEX_UNIX_SOCKET=/tmp/codex-app-server/codex-app-server.sock
   export CODEX_CLI_PATH="$(command -v codex_remote_proxy)"
   codex-web

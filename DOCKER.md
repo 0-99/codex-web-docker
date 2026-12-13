@@ -118,6 +118,18 @@ The countdown remains visible even when the schedule exceeds 30 seconds.
 If the startup budget runs out with `exit`, the backend keeps serving the
 failure status until restarted. With `terminate-parent` the backend exits
 so Docker can apply its restart policy. Native CLI timeouts are unchanged.
+
+The first policy read shares the connection retry budget, including timeouts,
+disconnects and transient server errors. Invalid, oversized or rejected policy
+responses stop startup with a visible error. Correct the cause and restart the
+Web backend. A permanent rejection does not trigger a container restart loop.
+
+If your organization requires configuration server sign-in, open the Web UI
+and select **Sign in to configuration server**. Complete the provider flow in
+the new tab within Desktop's five-minute window. The sign-in URL is available
+only during that challenge and is excluded from status history. Login, cancel
+and logout are never automatically replayed. A failed or repeated challenge
+requires restarting the Web backend.
 Upstream also reloads browser tabs after a lost browser-to-backend IPC
 connection; external app-server recovery is handled separately by the proxy.
 

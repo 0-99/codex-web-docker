@@ -1,12 +1,66 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import fs from "node:fs/promises";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { WebSocketServer } from "ws";
 import { childProcess, until } from "./support.mjs";
+
+async function start(t, endpoint, action, wait, options = {}) {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "web-retry-"));
+
+  endpoint.listen(0, "127.0.0.1");
+  await once(endpoint, "listening");
+  const reservation = net.createServer();
+  reservation.listen(0, "127.0.0.1");
+  await once(reservation, "listening");
+  const port = reservation.address().port;
+  await new Promise((resolve) => reservation.close(resolve));
+  const proxy = path.join(home, "relay.mjs");
+  const module = new URL(
+    "../../docker/codex-app-server-proxy.mjs",
+    import.meta.url,
+  );
+  await fs.writeFile(
+    proxy,
+    `#!/usr/bin/env node\nimport ${JSON.stringify(module.href)};\n`,
+    { mode: 0o755 },
+  );
+  const backend = childProcess(
+    process.execPath,
+    ["src/server/main.js", "--host", "127.0.0.1", "--port", String(port)],
+    {
+      HOME: home,
+      CODEX_HOME: path.join(home, "cli"),
+      CODEX_WEB_USER_DATA_DIR: path.join(home, "web"),
+      CODEX_CLI_PATH: proxy,
+      CODEX_APP_SERVER_URL: `ws://127.0.0.1:${endpoint.address().port}`,
+      CODEX_APP_SERVER_RETRY_MAX_ATTEMPTS: "1",
+      CODEX_APP_SERVER_RETRY_DELAYS_MS: String(wait),
+      CODEX_APP_SERVER_RECONNECT_FAILURE_ACTION: action,
+      ...options,
+    },
+  );
+  t.after(async () => {
+    await backend.stop();
+    endpoint.close();
+    await fs.rm(home, { recursive: true, force: true });
+  });
+  const base = `http://127.0.0.1:${port}/__backend/`;
+  const snapshot = async () => {
+    if (backend.child.exitCode !== null) assert.fail(backend.log());
+    try {
+      return await (await fetch(base + "status")).json();
+    } catch {
+      return null;
+    }
+  };
+  return { backend, snapshot, base };
+}
 
 // A standalone proxy test cannot detect Desktop killing the helper at 30 s.
 // Use the real bootstrap and reject only the local WebSocket handshake.
@@ -17,60 +71,14 @@ for (const action of ["exit", "terminate-parent"]) {
       timeout: 60000,
     },
     async (t) => {
-      const home = await fs.mkdtemp(path.join(os.tmpdir(), "web-retry-"));
       const attempts = [];
       const endpoint = net.createServer((socket) => {
         attempts.push(Date.now());
         socket.destroy();
       });
-      endpoint.listen(0, "127.0.0.1");
-      await once(endpoint, "listening");
-      const reservation = net.createServer();
-      reservation.listen(0, "127.0.0.1");
-      await once(reservation, "listening");
-      const port = reservation.address().port;
-      await new Promise((resolve) => reservation.close(resolve));
-      const proxy = path.join(home, "relay.mjs");
-      const module = new URL(
-        "../../docker/codex-app-server-proxy.mjs",
-        import.meta.url,
-      );
-      await fs.writeFile(
-        proxy,
-        `#!/usr/bin/env node\nimport ${JSON.stringify(module.href)};\n`,
-        { mode: 0o755 },
-      );
       const terminate = action === "terminate-parent";
       const wait = terminate ? 32000 : 1000;
-      const backend = childProcess(
-        process.execPath,
-        ["src/server/main.js", "--host", "127.0.0.1", "--port", String(port)],
-        {
-          HOME: home,
-          CODEX_HOME: path.join(home, "cli"),
-          CODEX_WEB_USER_DATA_DIR: path.join(home, "web"),
-          CODEX_CLI_PATH: proxy,
-          CODEX_APP_SERVER_URL: `ws://127.0.0.1:${endpoint.address().port}`,
-          CODEX_APP_SERVER_RETRY_MAX_ATTEMPTS: "1",
-          CODEX_APP_SERVER_RETRY_DELAYS_MS: String(wait),
-          CODEX_APP_SERVER_RECONNECT_FAILURE_ACTION: action,
-        },
-      );
-      t.after(async () => {
-        await backend.stop();
-        endpoint.close();
-        await fs.rm(home, { recursive: true, force: true });
-      });
-      const snapshot = async () => {
-        if (backend.child.exitCode !== null) assert.fail(backend.log());
-        try {
-          return await (
-            await fetch(`http://127.0.0.1:${port}/__backend/status`)
-          ).json();
-        } catch {
-          return null;
-        }
-      };
+      const { backend, snapshot } = await start(t, endpoint, action, wait);
       await until(async () => {
         const current = await snapshot();
         if (current?.phase !== "retry-wait") return false;
@@ -95,3 +103,164 @@ for (const action of ["exit", "terminate-parent"]) {
     },
   );
 }
+
+// These faults occur after initialize. Exercise Desktop as well as the proxy:
+// testing the helper alone cannot detect an automatic second helper.
+async function policyServer(t, action, handle) {
+  const server = http.createServer();
+  const endpoint = new WebSocketServer({ server });
+  t.after(() => {
+    for (const ws of endpoint.clients) ws.terminate();
+    endpoint.close();
+  });
+  const methods = [];
+  endpoint.on("connection", (ws) =>
+    ws.on("message", (raw) => {
+      const { id, method } = JSON.parse(String(raw));
+      if (method === "initialize") {
+        ws.send(
+          JSON.stringify({
+            id,
+            result: { userAgent: "codex_desktop/0.175.0" },
+          }),
+        );
+      } else if (method !== "initialized") {
+        methods.push(method);
+        handle(ws, id, method);
+      }
+    }),
+  );
+  const backend = await start(t, server, action, 500, {
+    CODEX_APP_SERVER_HANDSHAKE_TIMEOUT_MS: "500",
+    CODEX_APP_SERVER_MAX_PAYLOAD: "512",
+  });
+  return { ...backend, methods };
+}
+
+for (const fault of ["timeout", "temporary", "oversized", "rejected"]) {
+  test(
+    `Desktop bounds startup policy failure: ${fault}`,
+    { timeout: 20000 },
+    async (t) => {
+      const action = fault === "timeout" ? "terminate-parent" : "exit";
+      const { backend, snapshot, methods } = await policyServer(
+        t,
+        action,
+        (ws, id) => {
+          if (fault === "timeout") return;
+          ws.send(
+            JSON.stringify(
+              fault === "oversized"
+                ? { id, result: { requirements: { value: "x".repeat(1024) } } }
+                : {
+                    id,
+                    error: {
+                      code: fault === "temporary" ? -32603 : -32602,
+                      message: "fixture",
+                    },
+                  },
+            ),
+          );
+        },
+      );
+      const retry = fault === "timeout" || fault === "temporary";
+      if (retry)
+        await until(
+          async () => (await snapshot())?.phase === "retry-wait",
+          "policy countdown",
+        );
+      if (action === "terminate-parent") {
+        assert.equal(
+          (await once(backend.child, "exit"))[0],
+          143,
+          backend.log(),
+        );
+      } else {
+        const expected = retry ? "retry-exhausted" : "startup-policy";
+        await until(
+          async () => (await snapshot())?.failureKind === expected,
+          "terminal policy failure",
+        );
+        await delay(800);
+        assert.equal((await snapshot()).failureKind, expected);
+      }
+      assert.deepEqual(
+        methods,
+        Array(retry ? 2 : 1).fill("configRequirements/read"),
+      );
+    },
+  );
+}
+
+test(
+  "Desktop exposes a pending gateway login only on request and never replays it",
+  { timeout: 20000 },
+  async (t) => {
+    const authUrl = "https://example.invalid/login?state=private-fixture";
+    let finish;
+    const { base, snapshot, methods } = await policyServer(
+      t,
+      "exit",
+      (ws, id, method) => {
+        if (method === "configRequirements/read") {
+          ws.send(
+            JSON.stringify({
+              id,
+              error: {
+                code: -32603,
+                message: "sign in",
+                data: {
+                  reason: "configServer",
+                  errorCode: "Auth",
+                  action: "configServerLogin",
+                },
+              },
+            }),
+          );
+        } else if (method === "account/gatewayOAuth/login") {
+          finish = () =>
+            ws.send(JSON.stringify({ id, result: { prompt: null } }));
+          ws.send(
+            JSON.stringify({
+              method: "account/gatewayOAuth/changed",
+              params: {
+                target: { kind: "configServer" },
+                status: "started",
+                authUrl,
+              },
+            }),
+          );
+        } else ws.send(JSON.stringify({ id, result: {} }));
+      },
+    );
+    await until(
+      async () => (await snapshot())?.phase === "startup-login",
+      "sign-in prompt",
+    );
+    assert.doesNotMatch(JSON.stringify(await snapshot()), /private-fixture/);
+    const open = (origin) =>
+      fetch(base + "startup-login", {
+        method: "POST",
+        headers: { origin },
+        redirect: "manual",
+      });
+    assert.equal((await open("https://other.invalid")).status, 403);
+    const origin = new URL(base).origin;
+    const link = await open(origin);
+    assert.equal(link.status, 303);
+    assert.equal(link.headers.get("location"), authUrl);
+    assert.equal(link.headers.get("cache-control"), "no-store");
+    // A second challenge after completing login must not reopen the dialog.
+    finish();
+    await until(
+      async () => (await snapshot())?.failureKind === "startup-policy",
+      "terminal challenge",
+    );
+    assert.equal((await open(origin)).status, 410);
+    assert.deepEqual(methods, [
+      "configRequirements/read",
+      "account/gatewayOAuth/login",
+      "configRequirements/read",
+    ]);
+  },
+);

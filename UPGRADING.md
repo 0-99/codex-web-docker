@@ -386,6 +386,9 @@ chat relay may signal readiness or restore threads. Check both timer sites
 and the headless recovery path in `app-host-startup-retries.patch`. Run
 `node --test test/integration/startup-retries.mjs` after preparing Desktop
 to verify finite retries across the 30-second deadline and both exit actions.
+Keep the post-initialize faults and gateway challenge in that fixture. Check
+that Desktop still validates the sign-in destination before the Web handoff,
+clears it after login and never opens a second helper on policy failure.
 
 Review the numbered startup and onboarding chunks in `test/integration/desktop.mjs`
 and `test/integration/runtime-image.mjs` together. Preserve the real onboarding

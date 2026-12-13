@@ -701,3 +701,130 @@ for (const [mode, fault] of [
     },
   );
 }
+
+for (const mode of ["--startup-oauth", "--print-startup-config"]) {
+  test(
+    `${mode} retries only the initial policy read and preserves its reply`,
+    { timeout: 5000 },
+    async (t) => {
+      let reads = 0;
+      const child = await startupFixture(
+        t,
+        [mode],
+        (socket, { id, method }) => {
+          assert.equal(method, "configRequirements/read");
+          if (++reads === 1) return socket.terminate();
+          socket.send(JSON.stringify({ id, result: { requirements: null } }));
+        },
+      );
+      const output = capture(child.stdout);
+      const closed = once(child, "close");
+      // EOF can arrive before reconnect. The caller must not resubmit its request.
+      child.stdin.end('{"id":42,"method":"configRequirements/read"}\n');
+      assert.equal((await closed)[0], 0);
+      assert.equal(reads, 2);
+      const appServerVersion = "1.0";
+      assert.deepEqual(
+        JSON.parse(output.output()),
+        mode === "--startup-oauth"
+          ? { id: 42, result: { requirements: null, appServerVersion } }
+          : { appServerVersion, configRequirements: { requirements: null } },
+      );
+    },
+  );
+}
+
+for (const logout of [false, true]) {
+  const operation = logout ? "account/logout" : "account/gatewayOAuth/login";
+  test(
+    `a lost startup response cannot replay ${operation}`,
+    { timeout: 5000 },
+    async (t) => {
+      const methods = [];
+      const child = await startupFixture(
+        t,
+        logout
+          ? ["--print-startup-config", "--startup-sign-out"]
+          : ["--startup-oauth"],
+        (socket, { id, method }) => {
+          methods.push(method);
+          if (method === "account/logout")
+            socket.send(JSON.stringify({ id, result: {} }));
+          else socket.terminate();
+        },
+      );
+      const closed = once(child, "close");
+      child.stdin.end(JSON.stringify({ id: 42, method: operation }) + "\n");
+      assert.equal((await closed)[0], 1);
+      assert.deepEqual(
+        methods,
+        logout ? [operation, "configRequirements/read"] : [operation],
+      );
+    },
+  );
+}
+
+// Keep initialize real on every socket. Tests control only the policy or
+// account operation whose response may be lost after the server processed it.
+async function startupFixture(t, args, request) {
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  server.on("connection", (socket) =>
+    socket.on("message", (raw) => {
+      const message = JSON.parse(String(raw));
+      if (message.method === "initialize") {
+        socket.send(
+          JSON.stringify({
+            id: message.id,
+            result: { userAgent: "codex_desktop/1.0" },
+          }),
+        );
+      } else if (message.id != null) request(socket, message);
+    }),
+  );
+  await once(server, "listening");
+  const child = spawn(process.execPath, [proxyPath, "app-server", ...args], {
+    env: {
+      ...process.env,
+      CODEX_APP_SERVER_URL: `ws://127.0.0.1:${server.address().port}`,
+      CODEX_APP_SERVER_RETRY_MAX_ATTEMPTS: "1",
+      CODEX_APP_SERVER_RETRY_DELAYS_MS: "10",
+    },
+  });
+  t.after(() => {
+    child.kill();
+    for (const socket of server.clients) socket.terminate();
+    server.close();
+  });
+  return child;
+}
+
+test("Nix forwards both startup modes and chat to the same daemon", {
+  skip: process.platform === "win32",
+  timeout: 5000,
+}, async (t) => {
+  // Probe the wrapper boundary without depending on Nix or a local CLI.
+  const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const dir = await mkdtemp(path.join(tmpdir(), "web-wrapper-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const probe = path.join(dir, "proxy.mjs");
+  await writeFile(probe, `console.log(JSON.stringify([
+    process.env.CODEX_APP_SERVER_URL,
+    process.env.CODEX_APP_SERVER_MAX_PAYLOAD,
+    ...process.argv.slice(2)
+  ]));`);
+  for (const flags of [[], ["--startup-oauth"], ["--print-startup-config"]]) {
+    const args = ["-c", "example=true", "app-server", ...flags];
+    const child = spawn("bash", [path.join(repositoryRoot, "scripts/codex_remote_proxy"), ...args], {
+      env: {
+        PATH: process.env.PATH,
+        CODEX_UNIX_SOCKET: "/tmp/example socket",
+        CODEX_WEB_PROXY: probe,
+        CODEX_BUFFER_SIZE: "12345",
+      },
+    });
+    const output = capture(child.stdout);
+    assert.equal((await once(child, "close"))[0], 0);
+    assert.deepEqual(JSON.parse(output.output()), ["unix:///tmp/example socket", "12345", ...args]);
+  }
+});

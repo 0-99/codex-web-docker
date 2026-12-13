@@ -11,7 +11,12 @@ import { startRemotePairing } from "./remote-pairing";
 declare global {
   // Desktop's policy reader runs in this process before it creates any chat
   // relays. Keep its retry decision private to the managed Web backend.
-  var __codexWebStartup: { exhausted: boolean } | undefined;
+  var __codexWebStartup: {
+    exhausted: boolean;
+    loginAttempted: boolean;
+    signIn: (url?: string) => void;
+    fail: () => void;
+  } | undefined;
 }
 
 type Status = {
@@ -24,7 +29,7 @@ type Status = {
   failedThreads?: number;
   rpcMethod?: string;
   errorCode?: number | null;
-  failureKind?: "retry-exhausted" | "relay-disconnected";
+  failureKind?: "retry-exhausted" | "relay-disconnected" | "startup-policy";
 };
 const phases = new Set([
   "connecting",
@@ -40,6 +45,16 @@ const phases = new Set([
 const chatMethods = new Set([
   "thread/start", "thread/read", "thread/resume", "turn/start",
 ]);
+
+function sameOrigin(headers: import("node:http").IncomingHttpHeaders): boolean {
+  try {
+    return Boolean(headers.origin && headers.host &&
+      new URL(headers.origin).host === headers.host &&
+      headers["sec-fetch-site"] !== "cross-site");
+  } catch {
+    return false;
+  }
+}
 
 export async function installWebRuntime(
   app: FastifyInstance,
@@ -68,30 +83,22 @@ export async function installWebRuntime(
       `<script src="${pathAtBase(basePath, "__auth/menu.js")}"></script></head>`,
     );
   }
-  const enabled = Boolean(process.env.CODEX_APP_SERVER_URL);
+  // The Nix launcher translates its legacy socket variable in the child.
+  // Enable managed startup in the parent only when that helper is selected.
+  const endpoint = path.basename(process.env.CODEX_CLI_PATH ?? "") === "codex_remote_proxy" &&
+    process.env.CODEX_UNIX_SOCKET
+    ? `unix://${process.env.CODEX_UNIX_SOCKET}`
+    : process.env.CODEX_APP_SERVER_URL;
+  const enabled = Boolean(endpoint);
   let pairingInProgress = false;
   app.post(
     pathAtBase(basePath, "__backend/remote-pairing"),
     async (request, reply) => {
       reply.header("Cache-Control", "no-store");
-      const origin = request.headers.origin;
-      let sameOrigin = false;
-      try {
-        sameOrigin = Boolean(
-          origin &&
-          request.headers.host &&
-          new URL(origin).host === request.headers.host,
-        );
-      } catch {
-        /* Reject malformed Origin headers. */
-      }
-      if (!sameOrigin || request.headers["sec-fetch-site"] === "cross-site") {
+      if (!sameOrigin(request.headers)) {
         return reply.code(403).send({ error: "Same-origin request required" });
       }
-      if (
-        !enabled ||
-        !process.env.CODEX_APP_SERVER_URL?.startsWith("unix:///")
-      ) {
+      if (!endpoint?.startsWith("unix:///")) {
         return reply
           .code(503)
           .send({ error: "Unix app-server socket unavailable" });
@@ -101,7 +108,7 @@ export async function installWebRuntime(
       }
       pairingInProgress = true;
       try {
-        return await startRemotePairing(process.env.CODEX_APP_SERVER_URL);
+        return await startRemotePairing(endpoint);
       } catch {
         // App-server error messages may contain sensitive account details.
         console.error("[remote-pairing] app-server request failed");
@@ -158,8 +165,31 @@ export async function installWebRuntime(
   let server: net.Server | undefined;
   let address: string | undefined;
   const previousAddress = process.env.CODEX_WEB_STATUS_ADDRESS;
-  const startup = { exhausted: false };
+  // The URL contains OAuth state. Keep it out of SSE, history and logs.
+  // Desktop validates the destination before handing it to this process.
+  let loginUrl: string | undefined;
+  const startup = {
+    exhausted: false,
+    loginAttempted: false,
+    signIn(url?: string) {
+      loginUrl = url;
+      publish({ phase: url ? "startup-login" : "connecting", updatedAt: Date.now() });
+    },
+    fail() {
+      loginUrl = undefined;
+      if (!startup.exhausted)
+        publish({ phase: "failed", failureKind: "startup-policy", updatedAt: Date.now() });
+    },
+  };
   if (enabled) {
+    // A user gesture opens a new tab. Apply the same Web session and origin
+    // boundary as pairing, without accepting a redirect URL from the browser.
+    app.post(pathAtBase(basePath, "__backend/startup-login"), async (request, reply) => {
+      reply.header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer");
+      if (!sameOrigin(request.headers)) return reply.code(403).send();
+      if (!loginUrl) return reply.code(410).send();
+      return reply.redirect(loginUrl, 303);
+    });
     const token = randomBytes(32).toString("hex");
     server = net.createServer((socket) => {
       let buffer = "";
@@ -213,7 +243,8 @@ export async function installWebRuntime(
             if (Number.isSafeInteger(value.errorCode))
               next.errorCode = value.errorCode;
             if (value.phase === "failed" &&
-              (value.failureKind === "retry-exhausted" || value.failureKind === "relay-disconnected"))
+              (value.failureKind === "retry-exhausted" || value.failureKind === "relay-disconnected" ||
+                (startupHelper && value.failureKind === "startup-policy")))
               next.failureKind = value.failureKind;
             if (startupHelper && next.failureKind === "retry-exhausted")
               startup.exhausted = true;

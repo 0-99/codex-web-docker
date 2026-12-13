@@ -85,6 +85,8 @@
     14px/1.45 system-ui,
     sans-serif;
 }
+#codex-web-status form { margin-top: 8px; }
+#codex-web-status button,
 .codex-web-remote-pairing button {
   padding: 7px 12px;
   border: 1px solid currentColor;
