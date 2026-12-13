@@ -234,6 +234,12 @@ for (let startupRun = 1; startupRun <= 5; startupRun++)
             );
           }
         }
+        // Fallback fonts hide 404s when the stylesheet loads under the base
+        // path but its font URLs still point to the origin root.
+        const loadedFonts = await page.evaluate(async () =>
+          (await document.fonts.load('14px "OpenAI Sans"')).length,
+        );
+        assert.ok(loadedFonts > 0, "load the bundled font below the nested URL");
         // The welcome animation can outlive the last Skip button. Sending
         // navigation before the main composer mounts loses the requested route.
         await page.locator('[contenteditable="true"]:visible').first().waitFor({ timeout: 45_000 });

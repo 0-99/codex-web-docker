@@ -68,6 +68,10 @@ test(
       .getByRole("status")
       .filter({ hasText: "Web-Backend bereit" })
       .waitFor();
+    globalThis.__codexWebStartup.fail("restricted-network");
+    await page.getByRole("status").filter({
+      hasText: "Codex Web kann die vorgeschriebene Netzwerkrichtlinie nicht durchsetzen",
+    }).waitFor();
     // A real user click must open a new tab even on a nested deployment.
     // Keep the entire test on loopback and verify that no opener survives.
     globalThis.__codexWebStartup.signIn(new URL("signed-in", page.url()).href);
