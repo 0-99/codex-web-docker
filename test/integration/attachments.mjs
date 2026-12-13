@@ -56,21 +56,33 @@ for (const basePath of ["/", "/ci/nested/"]) {
       );
       await page.setContent(`<base href="${basePath}"><button>Pick</button>
         <script type="module" src="assets/preload.js"></script>`);
-      await page.evaluate(() => {
-        const host = Object.create({
+      await page.evaluate(async () => {
+        // Use Desktop's own callable RPC stub. A plain object here would
+        // hide a service override that only recognizes typeof "object".
+        const { __webpack_modules__: modules } = await import(
+          new URL("assets/async/230294.1ef19c7d5b.js", document.baseURI).href
+        );
+        const rpc = {};
+        modules.ZG9f({}, rpc, {
+          d: (target, _, values) => Object.assign(target, values),
+        });
+        class Attachments extends rpc.TF {
           pickFiles() {
             throw new Error("native picker reached");
-          },
+          }
           countFolderFiles() {
             return 7;
-          },
-        });
+          }
+        }
+        const host = new rpc.AX(new Attachments());
         const { fileAttachments } =
           window.__ELECTRON_SHIM__.withBrowserServices({
             fileAttachments: host,
           });
-        if (fileAttachments.countFolderFiles() !== 7)
+        if ((await fileAttachments.countFolderFiles()) !== 7)
           throw new Error("lost host service");
+        if (fileAttachments === host)
+          throw new Error("native picker not replaced");
         document.querySelector("button").onclick = () => {
           window.selection = fileAttachments.pickFiles(window.options);
         };

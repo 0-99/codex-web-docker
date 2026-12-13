@@ -516,17 +516,20 @@ window.__ELECTRON_SHIM__ = ((): ElectronShimState => {
         });
       return {
         ...services,
-        fileAttachments: isRecord(attachments)
-          ? new Proxy(attachments, {
-              get(target, key) {
-                if (key === "pickFiles") {
-                  return (request: Parameters<typeof pickBrowserFiles>[0] = {}) =>
-                    pickBrowserFiles(request, pickDirectory);
-                }
-                return Reflect.get(target, key);
-              },
-            })
-          : attachments,
+        // The workspace is a record of methods, but fileAttachments is
+        // itself a callable RPC stub. Preserve its remote methods and disposal.
+        fileAttachments:
+          typeof attachments === "function" || isRecord(attachments)
+            ? new Proxy(attachments, {
+                get(target, key) {
+                  if (key === "pickFiles") {
+                    return (request: Parameters<typeof pickBrowserFiles>[0] = {}) =>
+                      pickBrowserFiles(request, pickDirectory);
+                  }
+                  return Reflect.get(target, key);
+                },
+              })
+            : attachments,
         desktopWorkspace: isRecord(workspace)
           ? new Proxy(workspace, {
               get(target, key) {
