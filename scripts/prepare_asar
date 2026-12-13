@@ -19,10 +19,12 @@ extract_zip() {
 
 extract_zip "$HOSTED_CODEX_APP_ZIP" scratch/ \
   'ChatGPT.app/Contents/Resources/app.asar' \
-  'ChatGPT.app/Contents/Resources/app.asar.unpacked/*'
+  'ChatGPT.app/Contents/Resources/app.asar.unpacked/*' \
+  'ChatGPT.app/Contents/Resources/webview.asar'
 asar extract "scratch/ChatGPT.app/Contents/Resources/app.asar" "scratch/asar"
+asar extract "scratch/ChatGPT.app/Contents/Resources/webview.asar" "scratch/asar"
 cp assets/* scratch/asar/webview/
-PWA_SOURCE_ICON="scratch/asar/webview/assets/app-f483cb0295ed.png"
+PWA_SOURCE_ICON="scratch/asar/webview/assets/app.7771f23f03.png"
 PWA_TARGET_ICON="scratch/asar/webview/assets/pwa-icon-512.png"
 PWA_ICON_SIZE=512
 PWA_TOTAL_PADDING_PERCENT=25
@@ -65,6 +67,7 @@ patch --batch --forward --strip 1 --directory scratch/asar < patches/sentry-disa
 patch --batch --forward --strip 1 --directory scratch/asar < patches/preload-disable-device-check.patch
 patch --batch --forward --strip 1 --directory scratch/asar < patches/webview-safe-header-left.patch
 patch --batch --forward --strip 1 --directory scratch/asar < patches/app-host-json-rpc.patch
+patch --batch --forward --strip 1 --directory scratch/asar < patches/webview-app-host-services.patch
 patch --batch --forward --strip 1 --directory scratch/asar < patches/app-host-browser-windows.patch
 patch --batch --forward --strip 1 --directory scratch/asar < patches/app-host-disable-internal-mcp.patch
 node ./scripts/enable_i18n.mjs scratch/asar/webview/assets

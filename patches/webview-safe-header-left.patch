@@ -1,11 +1,11 @@
---- a/webview/assets/app-initial-6350d04672d0.js
-+++ b/webview/assets/app-initial-6350d04672d0.js
-@@ -221278,7 +221278,7 @@
-   let lt = Dd(ct),
-     ut = `${B ?? 0}px`,
-     dt = re ? `var(--height-toolbar-sm)` : `0px`,
--    ft = `${te.left / U + 6}px`,
-+    ft = `0px`,
-     pt = `${te.right / U}px`,
-     mt;
-   t[102] !== le ||
+--- a/webview/assets/async/925098.bb78be93a0.js
++++ b/webview/assets/async/925098.bb78be93a0.js
+@@ -37489,7 +37489,7 @@
+       let nm = (0, en.K)(ei),
+         ng = `${te ?? 0}px`,
+         nv = td ? "var(--height-toolbar-sm)" : "0px",
+-        ny = `${tc.left / ts + 6}px`,
++        ny = "0px",
+         nb = `${tc.right / ts}px`,
+         nx = eB ? void 0 : t3;
+       eO[115] !== tg ||

@@ -32,7 +32,12 @@ export function spawnWithOptionalTools(
   spawnOptions: SpawnOptions = {},
 ): ChildProcess {
   const args = Array.isArray(argsOrOptions) ? argsOrOptions : [];
-  const options = (Array.isArray(argsOrOptions) ? spawnOptions : argsOrOptions) as SpawnOptions;
+  // Desktop probes should not open console windows on Windows. Apply this
+  // only to Desktop's spawn alias so other Node callers retain native behavior.
+  const options: SpawnOptions = {
+    ...(Array.isArray(argsOrOptions) ? spawnOptions : argsOrOptions),
+    windowsHide: true,
+  };
   const searchPath = options.env
     ? options.env.PATH ?? "/usr/bin:/bin"
     : process.env.PATH ?? "/usr/bin:/bin";

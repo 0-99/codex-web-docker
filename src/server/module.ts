@@ -2,6 +2,27 @@ import Module from "node:module";
 import path from "node:path";
 import { execFileWithOptionalTools, spawnWithOptionalTools } from "./optional-tools";
 
+import workerThreads, { type WorkerOptions } from "node:worker_threads";
+
+const workerPreloadPath = path.join(__dirname, "electron/worker-preload.js");
+
+const desktopWorkerThreads = {
+  ...workerThreads,
+  Worker: new Proxy(workerThreads.Worker, {
+    construct(target, args, newTarget) {
+      const options: WorkerOptions | undefined = args[1];
+      const execArgv = options?.execArgv ?? process.execArgv;
+      if (!execArgv.includes(workerPreloadPath)) {
+        args[1] = {
+          ...options,
+          execArgv: [...execArgv, "--require", workerPreloadPath],
+        } satisfies WorkerOptions;
+      }
+      return Reflect.construct(target, args, newTarget);
+    },
+  }),
+};
+
 export function installModuleAliasHook(): void {
   const moduleWithLoad = Module as typeof Module & {
     _load: (
@@ -31,6 +52,17 @@ export function installModuleAliasHook(): void {
     ) {
       return desktopChildProcess;
     }
+    if (request === "original-fs") {
+      return originalLoad.call(this, "node:fs", parent, isMain);
+    }
+
+    if (
+      (request === "node:worker_threads" || request === "worker_threads") &&
+      parent?.filename?.startsWith(desktopRoot)
+    ) {
+      return desktopWorkerThreads;
+    }
+
     if (request === "electron") {
       return originalLoad.call(this, path.resolve(
         path.resolve(__dirname, "../.."),
