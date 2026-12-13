@@ -186,3 +186,19 @@ test("malformed or oversized local status messages cannot corrupt the public sna
   await once(socket, "close");
   assert.equal((await f.snapshot()).phase, "failed");
 });
+
+test("startup hands the panel to the chat relay without a disconnect or premature ready", async (t) => {
+  const f = await start(t);
+  const helper = createStatusReporter(undefined, { startup: true });
+  helper.update("retry-wait", { attempt: 1, retryAt: Date.now() + 1000 });
+  await waitFor(f.snapshot, "retry-wait");
+  helper.update("connecting", { attempt: 1 });
+  await helper.close();
+  const connecting = await waitFor(f.snapshot, "connecting");
+  assert.ok(!connecting.history.some(({ phase }) => phase === "ready" || phase === "failed"));
+  const relay = createStatusReporter();
+  t.after(() => relay.close());
+  relay.update("ready");
+  const ready = await waitFor(f.snapshot, "ready");
+  assert.ok(!ready.history.some(({ phase }) => phase === "failed"));
+});

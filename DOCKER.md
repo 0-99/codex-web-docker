@@ -91,7 +91,7 @@ addition to these delays. The sequence resets after successful recovery.
 | Variable                                    | Default                       | Purpose                                                                             |
 | ------------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------- |
 | `CODEX_APP_SERVER_MAX_PAYLOAD`              | `104857600`                   | Maximum WebSocket message size in bytes                                             |
-| `CODEX_APP_SERVER_HANDSHAKE_TIMEOUT_MS`     | `10000`                       | Timeout for each connection and `initialize` attempt                                |
+| `CODEX_APP_SERVER_HANDSHAKE_TIMEOUT_MS`     | `10000`                       | Timeout per connection, initialization, startup policy read or logout              |
 | `CODEX_APP_SERVER_RETRY_DELAYS_MS`          | `10000,10000,20000,30000`     | Comma-separated retry waits in milliseconds; repeat the last value                  |
 | `CODEX_APP_SERVER_RETRY_MAX_ATTEMPTS`       | `0`                           | Retries after the first attempt; `0` means unlimited                                |
 | `CODEX_APP_SERVER_RESUME_TIMEOUT_MS`        | `30000`                       | Timeout for each thread restoration                                                 |
@@ -112,9 +112,12 @@ manual live tests. No production configuration is changed automatically.
 For example, `CODEX_APP_SERVER_RETRY_DELAYS_MS=5000,15000` and
 `CODEX_APP_SERVER_RETRY_MAX_ATTEMPTS=8` make one initial attempt and at most eight
 retries, waiting 5 seconds before the first retry and 15 seconds thereafter.
-The proxy still enforces a timeout on each attempt. Desktop `26.1209.22210`
-keeps local stdio initialization pending after its diagnostic timeout, so no
-fork timeout patch is needed. Other transports retain upstream behavior.
+The proxy still enforces a timeout on each attempt. During startup the Web
+proxy owns the retry schedule while Desktop waits for the server policy.
+The countdown remains visible even when the schedule exceeds 30 seconds.
+If the startup budget runs out with `exit`, the backend keeps serving the
+failure status until restarted. With `terminate-parent` the backend exits
+so Docker can apply its restart policy. Native CLI timeouts are unchanged.
 Upstream also reloads browser tabs after a lost browser-to-backend IPC
 connection; external app-server recovery is handled separately by the proxy.
 

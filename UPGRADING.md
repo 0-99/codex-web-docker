@@ -381,8 +381,11 @@ verify a nested deployment. Open a deep link and check lazy module requests.
 Desktop also invokes a separate CLI helper before the normal chat handshake.
 Compare both `--print-startup-config` and `--startup-oauth` against the pinned
 CLI when upgrading. The helper uses the external server's version and policy.
-Its short-lived connection must never trigger chat recovery or update the
-browser's connection status.
+The startup helper reports connection attempts and retry deadlines. Only the
+chat relay may signal readiness or restore threads. Check both timer sites
+and the headless recovery path in `app-host-startup-retries.patch`. Run
+`node --test test/integration/startup-retries.mjs` after preparing Desktop
+to verify finite retries across the 30-second deadline and both exit actions.
 
 Review the numbered startup and onboarding chunks in `test/integration/desktop.mjs`
 and `test/integration/runtime-image.mjs` together. Preserve the real onboarding

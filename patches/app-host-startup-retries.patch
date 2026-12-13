@@ -1,0 +1,51 @@
+--- a/.vite/build/early-bootstrap-687-1d5870d85be30950.js
++++ b/.vite/build/early-bootstrap-687-1d5870d85be30950.js
+@@ -10765,13 +10765,16 @@
+       }
+       async function P(e, t = {}) {
+         let r,
+-          n = performance.now() + (t.timeoutMs ?? 3e4);
++          // The Web proxy bounds each connection and policy RPC. A deadline
++          // across all attempts would restart its retry schedule from zero.
++          managed = globalThis.__codexWebStartup != null,
++          n = managed ? Infinity : performance.now() + (t.timeoutMs ?? 3e4);
+         if (!t.signOut && !e.legacy) {
+           let t = e.session ?? e.openOAuth(),
+             r = null == e.session;
+           delete e.session;
+           let i = !1,
+-            o = setTimeout(
++            o = managed ? undefined : setTimeout(
+               () => {
+                 ((i = !0), t.close());
+               },
+@@ -10788,6 +10791,8 @@
+               0,
+             );
+           } catch (o) {
++            // Do not launch the legacy helper with a fresh budget after exit.
++            if (globalThis.__codexWebStartup?.exhausted) throw o;
+             if (i || performance.now() >= n) throw new k("timeout");
+             let s = O.safeParse(o instanceof Error ? o.cause : null);
+             if (
+@@ -10828,7 +10833,7 @@
+                 let e = await new Promise((e, n) => {
+                   let i = "",
+                     o = "";
+-                  ((r = setTimeout(() => n(new m("timeout")), t)),
++                  ((r = managed ? undefined : setTimeout(() => n(new m("timeout")), t)),
+                     u.once("error", (e) => n(new m("process", e))),
+                     u.once("close", (t) =>
+                       e({ stdout: i, stderr: o, code: t }),
+--- a/.vite/build/early-bootstrap-709-8caf33af4cffcf24.js
++++ b/.vite/build/early-bootstrap-709-8caf33af4cffcf24.js
+@@ -456,6 +456,9 @@
+             if (((u = "node-permissions"), !(0, v.V)(m))) return !1;
+             return ((P = m), !0);
+           } catch (m) {
++            // The headless recovery dialog always selects Retry. Leave HTTP
++            // and its failure status available when only the proxy should exit.
++            if (globalThis.__codexWebStartup?.exhausted) return !1;
+             if (
+               null != g &&
+               m instanceof s.kK &&

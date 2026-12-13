@@ -8,6 +8,12 @@ import type { ServerResponse } from "node:http";
 import { pathAtBase } from "./base-path";
 import { startRemotePairing } from "./remote-pairing";
 
+declare global {
+  // Desktop's policy reader runs in this process before it creates any chat
+  // relays. Keep its retry decision private to the managed Web backend.
+  var __codexWebStartup: { exhausted: boolean } | undefined;
+}
+
 type Status = {
   phase: string;
   updatedAt: number;
@@ -152,11 +158,13 @@ export async function installWebRuntime(
   let server: net.Server | undefined;
   let address: string | undefined;
   const previousAddress = process.env.CODEX_WEB_STATUS_ADDRESS;
+  const startup = { exhausted: false };
   if (enabled) {
     const token = randomBytes(32).toString("hex");
     server = net.createServer((socket) => {
       let buffer = "";
       let authenticated = false;
+      let startupHelper = false;
       socket.setTimeout(5000, () => socket.destroy());
       socket.setEncoding("utf8");
       socket.on("error", () => {});
@@ -178,6 +186,7 @@ export async function installWebRuntime(
                 return;
               }
               authenticated = true;
+              startupHelper = value.startup === true;
               socket.setTimeout(0);
               connections.set(socket, {
                 phase: "connecting",
@@ -206,6 +215,8 @@ export async function installWebRuntime(
             if (value.phase === "failed" &&
               (value.failureKind === "retry-exhausted" || value.failureKind === "relay-disconnected"))
               next.failureKind = value.failureKind;
+            if (startupHelper && next.failureKind === "retry-exhausted")
+              startup.exhausted = true;
             connections.set(socket, next);
             // If multiple managed proxies exist, never hide one still waiting.
             const waiting = [...connections.values()].find(
@@ -221,6 +232,10 @@ export async function installWebRuntime(
       socket.on("close", () => {
         const last = connections.get(socket);
         connections.delete(socket);
+        // A short-lived policy helper can exit normally or be closed by
+        // Desktop as soon as its answer arrives. Keep the last startup state
+        // until the chat relay takes over, without inventing a disconnect.
+        if (startupHelper && connections.size === 0) return;
         if (last)
           publish(
             [...connections.values()].find((item) => item.phase !== "ready") ??
@@ -243,12 +258,14 @@ export async function installWebRuntime(
     });
     address = `${(server.address() as net.AddressInfo).port}:${token}`;
     process.env.CODEX_WEB_STATUS_ADDRESS = address;
+    globalThis.__codexWebStartup = startup;
   }
   app.addHook("preClose", async () => {
     for (const stream of streams) stream.end();
     streams.clear();
   });
   app.addHook("onClose", async () => {
+    if (globalThis.__codexWebStartup === startup) delete globalThis.__codexWebStartup;
     clearInterval(heartbeat);
     for (const stream of streams) stream.end();
     for (const socket of connections.keys()) socket.destroy();

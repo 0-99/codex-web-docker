@@ -91,8 +91,11 @@ Help submenu to show its build revision and guards the Desktop tool override
 factories for an external app-server. Those guards leave authentication,
 workspace settings and other startup overrides intact.
 
-Each chat proxy reports states over an authenticated loopback TCP connection created
-by the backend. Its ephemeral port and random token are inherited through
+The startup helper and chat proxy report states over authenticated loopback TCP
+connections created by the backend. The helper owns the initial retry countdown.
+Its normal exit leaves the panel waiting for the chat relay. On exhaustion the
+backend records the terminal state before Desktop can start a fallback helper.
+The backend passes its ephemeral port and random token through
 `CODEX_WEB_STATUS_ADDRESS`, never included in the public status snapshot.
 Status clients receive only phases, counts and timing, not RPC payloads or
 thread contents. Backend availability and app-server readiness remain distinct.
@@ -112,7 +115,7 @@ The fork also carries changes predating these runtime modules:
 | Docker image, platform CI and Compose | Fork-owned files; retain the build/runtime dependency split and non-root user |
 | Base-path support | Validation is isolated in `src/server/base-path.ts`; URL routing still needs integration in `main.ts`, browser `routes.ts`, `shim.ts`, `files.ts` and the PWA manifest |
 | Runtime dependencies | `package.json` and its lockfile include the production/build split and runtime `tslib`; reconcile new upstream dependencies before regenerating the lockfile |
-| Extracted Desktop timeout | Former fork patch removed after the upstream upgrade; an integration test checks that local stdio still waits without rejecting initialization |
+| Extracted Desktop timeout | Desktop already waits for local stdio initialization. The separate startup policy helper uses `app-host-startup-retries.patch` to preserve the Web retry budget |
 
 Patches are for the extracted, generated Desktop code. Keep small integrations
 in editable upstream TypeScript visible in Git; converting them to install-time

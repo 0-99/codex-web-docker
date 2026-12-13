@@ -103,24 +103,30 @@ function handleRetryExhaustion() {
 }
 
 if (args.includes("--startup-oauth") || args.includes("--print-startup-config")) {
-  // Desktop needs policy before it starts the regular chat relay. Apply the
-  // same finite retry budget here, but never replay login or logout requests.
+  // Report the wait independently of chat readiness. Only failures before
+  // forwarding Desktop requests may be retried, never a login or logout.
+  const startupStatus = createStatusReporter(undefined, { startup: true });
   for (let attempt = 1; ; attempt++) {
     try {
+      startupStatus.update("connecting", { attempt: attempt - 1 });
       await startupRpc(connection, args, handshakeTimeout, maxPayload);
       break;
     } catch (error) {
       if (!(error instanceof StartupConnectionError)) {
+        startupStatus.update("failed", { failureKind: "relay-disconnected" });
+        await startupStatus.close();
         fail("could not read startup requirements from the configured app-server", 1);
       }
-      const next = policy.next(attempt);
+      const next = reportRetry(startupStatus, attempt, error);
       if (!next) {
+        await startupStatus.close();
         handleRetryExhaustion();
         fail(`giving up ${policy.exhausted}`, 1);
       }
       await new Promise((resolve) => setTimeout(resolve, next.delay));
     }
   }
+  await startupStatus.close();
   // Drain the one-shot response before exiting without starting the chat relay.
   await new Promise((resolve) => process.stdout.write("", resolve));
   process.exit(0);
@@ -295,12 +301,24 @@ function stop(exitCode = 0) {
   socket?.terminate();
   process.exitCode = exitCode;
 }
+// Startup and chat share the configured schedule and browser countdown.
+// Each caller owns its transport cleanup and its independent attempt counter.
+function reportRetry(reporter, attempt, error) {
+  log(`app-server connection failed: ${error.message}`);
+  const next = policy.next(attempt);
+  if (!next) {
+    reporter.update("failed", { failureKind: "retry-exhausted" });
+    return null;
+  }
+  reporter.update("retry-wait", { attempt, retryAt: Date.now() + next.delay });
+  log(`reconnecting in ${formatDuration(next.delay)} (${next.description})`);
+  return next;
+}
+
 function scheduleReconnect(error) {
   if (stopping) return;
-  log(`app-server connection failed: ${error.message}`);
-  const next = policy.next(++retryAttempt);
+  const next = reportRetry(status, ++retryAttempt, error);
   if (!next) {
-    status.update("failed", { failureKind: "retry-exhausted" });
     log(`giving up ${policy.exhausted}`);
     for (const { parsed } of pendingMessages.splice(0))
       errorResponse(parsed, "App-server reconnect attempts exhausted.");
@@ -308,11 +326,6 @@ function scheduleReconnect(error) {
     stop(1);
     return;
   }
-  status.update("retry-wait", {
-    attempt: retryAttempt,
-    retryAt: Date.now() + next.delay,
-  });
-  log(`reconnecting in ${formatDuration(next.delay)} (${next.description})`);
   reconnectTimeout = setTimeout(connect, next.delay);
 }
 

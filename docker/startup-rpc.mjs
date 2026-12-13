@@ -6,7 +6,7 @@ export class StartupConnectionError extends Error {}
 
 // Desktop's startup helper speaks a small JSONL protocol without initialize.
 // The external server speaks regular RPC. Keep this short-lived connection
-// independent of the chat relay, its reconnect state and its status reporter.
+// independent of chat recovery. The caller reports startup attempts separately.
 export async function startupRpc(connection, args, handshakeTimeout, maxPayload) {
   const print = args.includes("--print-startup-config");
   const info = args.indexOf("--startup-client-info");
@@ -35,7 +35,7 @@ export async function startupRpc(connection, args, handshakeTimeout, maxPayload)
       // Bound the initial exchange just like the normal relay. Interactive
       // OAuth requests can wait for the user and have a separate cancellation.
       const timer =
-        method === "initialize" || method === "configRequirements/read"
+        method === "initialize" || method === "configRequirements/read" || method === "account/logout"
           ? setTimeout(() => socket.terminate(), handshakeTimeout)
           : undefined;
       pending.set(id, {
