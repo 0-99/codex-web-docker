@@ -104,6 +104,78 @@ for (const action of ["exit", "terminate-parent"]) {
   );
 }
 
+// The policy helper is a direct child, but Desktop launches the chat relay
+// inside app-server-host. Only the full process tree tests the Docker exit.
+for (const action of ["exit", "terminate-parent"]) {
+  test(
+    `Desktop honors ${action} after losing an established chat connection`,
+    {
+      timeout: 20000,
+    },
+    async (t) => {
+      const server = http.createServer();
+      const endpoint = new WebSocketServer({ server });
+      const connections = [];
+      let chatPolicyRead = false;
+      t.after(() => {
+        for (const ws of endpoint.clients) ws.terminate();
+        endpoint.close();
+      });
+      endpoint.on("connection", (ws) => {
+        connections.push(ws);
+        if (connections.length > 2) return ws.terminate();
+        ws.on("message", (raw) => {
+          const { id, method } = JSON.parse(String(raw));
+          if (id == null) return;
+          // The relay reports ready before Desktop checks policy again.
+          // Drop the socket during this read to exercise the error dialog.
+          if (ws === connections[1] && method === "configRequirements/read") {
+            chatPolicyRead = true;
+            return;
+          }
+          const result =
+            method === "initialize"
+              ? { userAgent: "codex_desktop/0.175.0" }
+              : { requirements: null };
+          ws.send(JSON.stringify({ id, result }));
+        });
+      });
+      const { backend, snapshot } = await start(t, server, action, 750);
+      await until(
+        async () => (await snapshot())?.phase === "ready",
+        "chat ready",
+      );
+      assert.equal(connections.length, 2);
+      await until(() => chatPolicyRead, "chat policy request");
+      connections[1].terminate();
+      await until(
+        async () => (await snapshot())?.phase === "retry-wait",
+        "chat retry",
+      );
+      if (action === "exit") {
+        await until(
+          async () => (await snapshot())?.history.some(
+            (state) => state.failureKind === "retry-exhausted",
+          ),
+          "chat proxy exhaustion",
+        );
+        // Desktop can request another relay for subsequent work. The Web
+        // process must survive the first relay's exit and keep serving HTTP.
+        await delay(500);
+        assert.equal((await snapshot()).backendReady, true);
+      } else {
+        await until(
+          () => backend.child.exitCode !== null,
+          "Web backend exit",
+          5000,
+        );
+        assert.equal(backend.child.exitCode, 143, backend.log());
+        assert.equal(connections.length, 3);
+      }
+    },
+  );
+}
+
 // These faults occur after initialize. Exercise Desktop as well as the proxy:
 // testing the helper alone cannot detect an automatic second helper.
 async function policyServer(t, action, handle) {

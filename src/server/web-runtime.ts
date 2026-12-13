@@ -90,6 +90,8 @@ export async function installWebRuntime(
     ? `unix://${process.env.CODEX_UNIX_SOCKET}`
     : process.env.CODEX_APP_SERVER_URL;
   const enabled = Boolean(endpoint);
+  const terminateOnExhaustion =
+    process.env.CODEX_APP_SERVER_RECONNECT_FAILURE_ACTION?.trim() === "terminate-parent";
   let pairingInProgress = false;
   app.post(
     pathAtBase(basePath, "__backend/remote-pairing"),
@@ -246,8 +248,16 @@ export async function installWebRuntime(
               (value.failureKind === "retry-exhausted" || value.failureKind === "relay-disconnected" ||
                 (startupHelper && value.failureKind === "startup-policy")))
               next.failureKind = value.failureKind;
-            if (startupHelper && next.failureKind === "retry-exhausted")
-              startup.exhausted = true;
+            if (next.failureKind === "retry-exhausted") {
+              // Only an authenticated, explicit exhaustion report can end
+              // the backend. The chat relay runs below a utility process, so
+              // signalling its parent would leave Docker's service running.
+              if (terminateOnExhaustion) {
+                console.error("[web-runtime] App-server retries exhausted, stopping Web backend");
+                process.exit(143);
+              }
+              if (startupHelper) startup.exhausted = true;
+            }
             connections.set(socket, next);
             // If multiple managed proxies exist, never hide one still waiting.
             const waiting = [...connections.values()].find(

@@ -867,6 +867,11 @@ class Notification {
 }
 
 const dialog = {
+  // Desktop already logs fatal policy errors before requesting this native
+  // dialog. Throwing here would crash the backend even in proxy-only exit mode.
+  showErrorBox(title: string, content: string): void {
+    log("dialog.showErrorBox", [title, content]);
+  },
   async showMessageBox(...args: unknown[]): Promise<{ response: number }> {
     log("dialog.showMessageBox", args);
     return { response: 0 };

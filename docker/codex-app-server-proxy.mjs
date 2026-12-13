@@ -93,7 +93,10 @@ const failureAction = configuredChoice(
   ["exit", "terminate-parent"],
 );
 function handleRetryExhaustion() {
-  if (failureAction !== "terminate-parent") return;
+  // With Desktop the authenticated status channel reaches the Web backend
+  // directly. The chat relay's immediate parent is only a utility process.
+  // Keep the original SIGTERM contract for standalone proxy callers.
+  if (failureAction !== "terminate-parent" || process.env.CODEX_WEB_STATUS_ADDRESS) return;
   log(`terminating parent process ${process.ppid}`);
   try {
     process.kill(process.ppid, "SIGTERM");

@@ -115,9 +115,11 @@ retries, waiting 5 seconds before the first retry and 15 seconds thereafter.
 The proxy still enforces a timeout on each attempt. During startup the Web
 proxy owns the retry schedule while Desktop waits for the server policy.
 The countdown remains visible even when the schedule exceeds 30 seconds.
-If the startup budget runs out with `exit`, the backend keeps serving the
-failure status until restarted. With `terminate-parent` the backend exits
-so Docker can apply its restart policy. Native CLI timeouts are unchanged.
+If retries run out during startup or after a chat disconnect, `exit` stops
+only the proxy and leaves the Web backend running. With `terminate-parent`
+the Web backend exits with code 143 so Docker can apply its restart policy.
+The backend receives the exhaustion report directly, even when Desktop runs
+the relay inside a utility process. Native CLI timeouts are unchanged.
 
 The first policy read shares the connection retry budget, including timeouts,
 disconnects and transient server errors. Invalid, oversized or rejected policy
