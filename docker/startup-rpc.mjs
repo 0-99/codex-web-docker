@@ -7,7 +7,7 @@ export class StartupConnectionError extends Error {}
 // Desktop's startup helper speaks a small JSONL protocol without initialize.
 // The external server speaks regular RPC. Keep this short-lived connection
 // independent of the chat relay, its reconnect state and its status reporter.
-export async function startupRpc(connection, args, handshakeTimeout) {
+export async function startupRpc(connection, args, handshakeTimeout, maxPayload) {
   const print = args.includes("--print-startup-config");
   const info = args.indexOf("--startup-client-info");
   const clientInfo =
@@ -15,6 +15,7 @@ export async function startupRpc(connection, args, handshakeTimeout) {
   const socket = new WebSocket(connection.url, {
     ...connection.options,
     handshakeTimeout,
+    maxPayload,
     perMessageDeflate: false,
   });
   const pending = new Map();

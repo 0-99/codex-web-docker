@@ -649,9 +649,14 @@ for (const mode of ["--startup-oauth", "--print-startup-config"]) {
   );
 }
 
-for (const fault of ["stalled initialize", "missing requirements"]) {
+for (const [mode, fault] of [
+  ["--startup-oauth", "stalled initialize"],
+  ["--startup-oauth", "missing requirements"],
+  ["--startup-oauth", "oversized policy"],
+  ["--print-startup-config", "oversized policy"],
+]) {
   test(
-    `startup rejects ${fault} without emitting an empty policy`,
+    `${mode} rejects ${fault} without emitting an empty policy`,
     { timeout: 5000 },
     async (t) => {
       const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
@@ -660,19 +665,25 @@ for (const fault of ["stalled initialize", "missing requirements"]) {
           const { id, method } = JSON.parse(String(raw));
           if (fault === "stalled initialize" || id == null) return;
           const result =
-            method === "initialize" ? { userAgent: "codex_desktop/1.0" } : {};
+            method === "initialize"
+              ? { userAgent: "codex_desktop/1.0" }
+              : fault === "oversized policy"
+                ? { requirements: { example: "x".repeat(1024) } }
+                : {};
           socket.send(JSON.stringify({ id, result }));
         }),
       );
       await once(server, "listening");
       const child = spawn(
         process.execPath,
-        [proxyPath, "app-server", "--startup-oauth"],
+        [proxyPath, "app-server", mode],
         {
           env: {
             ...process.env,
             CODEX_APP_SERVER_URL: `ws://127.0.0.1:${server.address().port}`,
             CODEX_APP_SERVER_HANDSHAKE_TIMEOUT_MS: "500",
+            // The handshake fits. Only the oversized policy exceeds this limit.
+            CODEX_APP_SERVER_MAX_PAYLOAD: "256",
             CODEX_APP_SERVER_RETRY_MAX_ATTEMPTS: "1",
             CODEX_APP_SERVER_RETRY_DELAYS_MS: "10",
           },
@@ -684,7 +695,7 @@ for (const fault of ["stalled initialize", "missing requirements"]) {
         server.close();
       });
       const output = capture(child.stdout);
-      child.stdin.write('{"id":42,"method":"configRequirements/read"}\n');
+      child.stdin.end('{"id":42,"method":"configRequirements/read"}\n');
       assert.equal((await once(child, "close"))[0], 1);
       assert.equal(output.output(), "");
     },

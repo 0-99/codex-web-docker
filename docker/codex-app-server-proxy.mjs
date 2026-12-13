@@ -107,7 +107,7 @@ if (args.includes("--startup-oauth") || args.includes("--print-startup-config"))
   // same finite retry budget here, but never replay login or logout requests.
   for (let attempt = 1; ; attempt++) {
     try {
-      await startupRpc(connection, args, handshakeTimeout);
+      await startupRpc(connection, args, handshakeTimeout, maxPayload);
       break;
     } catch (error) {
       if (!(error instanceof StartupConnectionError)) {
