@@ -1,19 +1,20 @@
---- a/.vite/build/main-CqEoQDOU.js
-+++ b/.vite/build/main-CqEoQDOU.js
-@@ -9538,6 +9538,8 @@
-   }),
-   Jc = f.r(`codex-app-tools-mcp`);
- async function Yc(e) {
-+  // The local CLI is a relay; the external app-server cannot host Desktop tools.
-+  if (process.env.CODEX_WEB_DISABLE_INTERNAL_APP_MCP === `1`) return [];
-   return e.hostConfig.kind === `local`
-     ? [
-         `plugins.codex-app-tools@openai-bundled.mcp_servers.codex_app.enabled=${(await $c({ useWsl: c.yt(e.hostConfig), resourcesPath: e.resourcesPath })) != null}`,
-@@ -9545,6 +9547,7 @@
-     : [];
- }
- async function Xc(e) {
-+  if (process.env.CODEX_WEB_DISABLE_INTERNAL_APP_MCP === `1`) return {};
-   if (
-     e.hostConfig.kind !== `local` ||
-     r.Ti(e.appServerVersion, `pluginMcpConfigOverrides`)
+--- a/.vite/build/early-bootstrap-916-acea3364d7c16253.js
++++ b/.vite/build/early-bootstrap-916-acea3364d7c16253.js
+@@ -17918,6 +17918,8 @@
+         }),
+         ob = (0, tv.$Cz)("codex-app-tools-mcp");
+       async function ov(e) {
++        // A remote CLI cannot run the Desktop-local helper over the relay.
++        if (process.env.CODEX_WEB_DISABLE_INTERNAL_APP_MCP === "1") return {};
+         if (
+           "local" !== e.hostConfig.kind ||
+           (0, tg.JFB)(e.appServerVersion, "pluginMcpConfigOverrides")
+@@ -183042,6 +183044,8 @@
+             ...(0, eb1.ZN)(e.globalState, e.hostConfig),
+             ...(await e.secretAuthStorageConfigOverrides),
+             ...(await (async function (e) {
++              // Omit just the plugin override, retaining policy and auth settings.
++              if (process.env.CODEX_WEB_DISABLE_INTERNAL_APP_MCP === "1") return [];
+               if ("local" !== e.hostConfig.kind) return [];
+               let t = await oS({
+                 useWsl: (0, tv.cPM)(e.hostConfig),

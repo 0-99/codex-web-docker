@@ -3,16 +3,19 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import test from "node:test";
 
-const main = readFileSync("scratch/asar/.vite/build/main-CqEoQDOU.js", "utf8");
+const main = readFileSync(
+  "scratch/asar/.vite/build/early-bootstrap-916-acea3364d7c16253.js",
+  "utf8",
+);
 
 function desktopOverrides(disabled) {
   const context = {
     process: {
       env: { CODEX_WEB_DISABLE_INTERNAL_APP_MCP: disabled ? "1" : "0" },
     },
-    c: { yt: () => false },
-    r: { Ti: () => false },
-    $c: async () => ({ command: "desktop-tools", cwd: "/desktop" }),
+    tv: { cPM: () => false },
+    tg: { JFB: () => false },
+    oS: async () => ({ command: "desktop-tools", cwd: "/desktop" }),
   };
   function extract(start, end) {
     const from = main.indexOf(start);
@@ -20,39 +23,37 @@ function desktopOverrides(disabled) {
     assert.ok(from >= 0 && to > from, "locate pinned Desktop override factory");
     return vm.runInNewContext(`(${main.slice(from, to).trim()})`, context);
   }
+  // Desktop inlines the plugin branch inside the startup factory. Exercise
+  // the complete factory so removing unrelated overrides also breaks this test.
+  const from = main.indexOf(
+    "getConfigOverrides: async () => [\n            ...(0, eb1.ZN)",
+  );
+  const to = main.indexOf("\n          ],", from);
+  assert.ok(from >= 0 && to > from, "locate transport startup overrides");
+  const startup = (e, policy = []) =>
+    vm.runInNewContext(
+      `({${main.slice(from, to + "\n          ]".length)}}).getConfigOverrides`,
+      { ...context, e, eb1: { ZN: () => policy } },
+    )();
   return {
-    plugin: extract("async function Yc(e) {", "async function Xc(e) {"),
-    legacy: extract("async function Xc(e) {", "async function Zc("),
+    startup,
+    plugin: (e) => startup({ ...e, secretAuthStorageConfigOverrides: [] }),
+    legacy: extract("async function ov(e) {", "async function oS("),
   };
 }
 
 test("external app-server omits Desktop tools while retaining auth and other startup overrides", async () => {
-  const { plugin: Yc, legacy } = desktopOverrides(true);
+  const { startup, legacy } = desktopOverrides(true);
   const e = {
     hostConfig: { kind: "local" },
     secretAuthStorageConfigOverrides: Promise.resolve([
       "auth-storage=retained",
     ]),
   };
-  const from = main.indexOf(
-    "    getConfigOverrides: async () => [\n      ...g.W",
+  assert.deepEqual(
+    Array.from(await startup(e, ["workspace-policy=retained"])),
+    ["workspace-policy=retained", "auth-storage=retained"],
   );
-  const to = main.indexOf("\n    ],", from);
-  assert.ok(from >= 0 && to > from, "locate transport startup overrides");
-  const factory = vm.runInNewContext(
-    `({${main.slice(from, to + "\n    ]".length)}}).getConfigOverrides`,
-    {
-      e,
-      g: { W: () => ["workspace-policy=retained"] },
-      Yc,
-      yYe: () => "review-plugin=retained",
-    },
-  );
-  assert.deepEqual(Array.from(await factory()), [
-    "workspace-policy=retained",
-    "auth-storage=retained",
-    "review-plugin=retained",
-  ]);
   assert.deepEqual(Object.entries(await legacy(e)), []);
 });
 

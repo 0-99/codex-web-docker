@@ -1,36 +1,23 @@
---- a/webview/assets/profile-dropdown-items-d842ad78cd70.js
-+++ b/webview/assets/profile-dropdown-items-d842ad78cd70.js
-@@ -947,7 +947,32 @@
-           contentWidth: `menu`,
-           label: h,
-           leftIcon: g,
--          children: [_, v, b, x, S, w, T, D, O, k],
-+          children: [
-+            _,
-+            v,
-+            b,
-+            x,
-+            S,
-+            w,
-+            T,
-+            D,
-+            O,
-+            k,
-+            (0, Z.jsx)(q.Item, {
-+              disabled: !0,
-+              children: (0, Z.jsxs)(`span`, {
-+                className: `flex w-full items-center justify-between gap-3`,
-+                children: [
-+                  (0, Z.jsx)(`span`, { children: `Web build` }),
-+                  (0, Z.jsx)(`code`, {
-+                    className: `select-text font-mono text-xs`,
-+                    children:
-+                      window.__ELECTRON_SHIM__?.webBuildRevision ?? `unknown`,
+--- a/webview/assets/async/526982.0decf4662a.js
++++ b/webview/assets/async/526982.0decf4662a.js
+@@ -5010,7 +5010,19 @@
+               contentWidth: "menu",
+               label: R,
+               leftIcon: n,
+-              children: [o, s, i, r, c, d, p, f, x, w],
++              children: [
++                o, s, i, r, c, d, p, f, x, w,
++                (0, l.jsx)(L.ms.Item, {
++                  disabled: true,
++                  children: (0, l.jsxs)("span", {
++                    className: "flex w-full items-center justify-between gap-3",
++                    children: ["Web build", (0, l.jsx)("code", {
++                      className: "select-text font-mono text-xs",
++                      children: window.__ELECTRON_SHIM__?.webBuildRevision ?? "unknown",
++                    })],
 +                  }),
-+                ],
-+              }),
-+            }),
-+          ],
-         })),
-         (n[26] = D),
-         (n[27] = O),
++                }),
++              ],
+             })),
+             (y[31] = p),
+             (y[32] = f),

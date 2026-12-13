@@ -1,45 +1,38 @@
---- a/webview/assets/profile-dropdown-items-d842ad78cd70.js
-+++ b/webview/assets/profile-dropdown-items-d842ad78cd70.js
-@@ -1123,6 +1123,24 @@
-       (Hi = `https://chatgpt.com/privacy-center`));
-   }))();
- }
-+// Both Desktop profile layouts have a separate ChatGPT logout action.
-+// Keep Web session controls together and omit the entire section when disabled.
-+function webAccountItems() {
-+  const actions = window.__CODEX_WEB_AUTH_ACTIONS__;
-+  if (!actions?.length) return null;
-+  return (0, $.jsxs)($.Fragment, {
-+    children: [
-+      (0, $.jsx)(q.Separator, {}),
-+      actions.map(({ id, label, run }) =>
-+        (0, $.jsx)(H, {
-+          leftIconAsset: id === "logout" ? Mt : void 0,
-+          onClick: run,
-+          children: label,
-+        }, id),
-+      ),
-+    ],
-+  });
-+}
- function Wi(e) {
-   let t = (0, Ki.c)(71),
-     {
-@@ -1436,7 +1454,7 @@
-     t[69] !== y
-       ? ((ce = (0, Q.jsxs)(`div`, {
-           className: `flex w-full min-w-0 flex-col`,
--          children: [r, M, N, s, ee, F, y, L, i, null, R, z, B, se],
-+          children: [r, M, N, s, ee, F, y, L, i, null, R, z, B, se, webAccountItems()],
-         })),
-         (t[58] = r),
-         (t[59] = i),
-@@ -2749,7 +2767,7 @@
-     t[273] !== ar
-       ? ((or = (0, $.jsxs)(`div`, {
-           className: `flex w-full min-w-0 flex-col gap-0`,
--          children: [Y, Wn, Xn, null, Zn, Qn, null, null, $n, nr, ir, ar],
-+          children: [Y, Wn, Xn, null, Zn, Qn, null, null, $n, nr, ir, ar, webAccountItems()],
-         })),
-         (t[265] = Y),
-         (t[266] = Wn),
+--- a/webview/assets/async/526982.0decf4662a.js
++++ b/webview/assets/async/526982.0decf4662a.js
+@@ -5043,6 +5043,19 @@
+     let tz = "https://learn.chatgpt.com/docs/quickstart",
+       tW = "https://developers.openai.com/codex/changelog",
+       tF = "https://chatgpt.com/privacy-center";
++    // Keep Web sessions separate from the Desktop account in both profile layouts.
++    function webAccountItems() {
++      const actions = window.__CODEX_WEB_AUTH_ACTIONS__;
++      if (!actions?.length) return null;
++      return (0, l.jsxs)(l.Fragment, {
++        children: [
++          (0, l.jsx)(L.ms.Separator, {}),
++          actions.map(({ id, label, run }) =>
++            (0, l.jsx)(L.tJ, { onClick: run, children: label }, id),
++          ),
++        ],
++      });
++    }
+     function tH() {
+       let e,
+         t = (0, a.c)(4),
+@@ -5683,6 +5696,7 @@
+                 ed,
+                 b,
+                 W,
++                webAccountItems(),
+               ],
+             })),
+             (C[66] = N),
+@@ -7568,6 +7582,7 @@
+                 ty,
+                 lL,
+                 lS,
++                webAccountItems(),
+               ],
+             })),
+             (tA[377] = lD),
