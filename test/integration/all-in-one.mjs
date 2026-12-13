@@ -496,6 +496,8 @@ test(
         (id) =>
           window.dispatchEvent(
             new MessageEvent("message", {
+              source: window,
+              origin: window.location.origin,
               data: { type: "navigate-to-route", path: `/local/${id}` },
             }),
           ),

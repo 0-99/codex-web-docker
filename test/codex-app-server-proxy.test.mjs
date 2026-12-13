@@ -565,3 +565,48 @@ test(
     assert.equal((await once(child, "exit"))[0], 0);
   },
 );
+
+for (const mode of ["--startup-oauth", "--print-startup-config"]) {
+  test(`${mode} reads the external policy before the chat connection`, { timeout: 5000 }, async (t) => {
+    const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    const methods = [];
+    const policy = { requirements: { enforceResidency: "us" } };
+    const info = { name: "codex_desktop", version: "26.test" };
+    server.on("connection", (socket) => socket.on("message", (raw) => {
+      const { id, method, params } = JSON.parse(String(raw));
+      methods.push(method);
+      if (method === "initialize") {
+        assert.deepEqual(params.clientInfo, info);
+        socket.send(JSON.stringify({ id, result: { userAgent: "codex_desktop/0.175.0 (Linux)" } }));
+      } else if (method === "configRequirements/read") {
+        socket.send(JSON.stringify({ id, result: policy }));
+      }
+    }));
+    await once(server, "listening");
+    const child = spawn(process.execPath, [
+      proxyPath, "-c", "example=true", "app-server", mode,
+      "--startup-client-info", JSON.stringify(info),
+    ], { env: { ...process.env, CODEX_APP_SERVER_URL: `ws://127.0.0.1:${server.address().port}` } });
+    t.after(() => {
+      child.kill();
+      for (const socket of server.clients) socket.terminate();
+      server.close();
+    });
+    const lines = readline.createInterface({ input: child.stdout });
+    const response = once(lines, "line");
+    const exit = once(child, "exit");
+    if (mode === "--startup-oauth") {
+      child.stdin.write('{"id":42,"method":"configRequirements/read"}\n');
+    } else {
+      child.stdin.end();
+    }
+    const actual = JSON.parse((await response)[0]);
+    const appServerVersion = "0.175.0";
+    assert.deepEqual(actual, mode === "--startup-oauth"
+      ? { id: 42, result: { ...policy, appServerVersion } }
+      : { appServerVersion, configRequirements: policy });
+    assert.deepEqual(methods, ["initialize", "initialized", "configRequirements/read"]);
+    child.stdin.end();
+    assert.equal((await exit)[0], 0);
+  });
+}

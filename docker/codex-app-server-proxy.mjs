@@ -7,6 +7,7 @@ import { appendFileSync } from "node:fs";
 import { WebSocket } from "ws";
 import { randomUUID } from "node:crypto";
 import { integerSetting, retryPolicy } from "./retry-policy.mjs";
+import { startupRpc } from "./startup-rpc.mjs";
 import { createStatusReporter } from "./proxy-status.mjs";
 
 function fail(message, exitCode = 64) {
@@ -34,6 +35,7 @@ function parseInvocation(argv) {
   if (args[0] !== "app-server") {
     fail("only app-server mode is supported");
   }
+  return args.slice(1);
 }
 
 function appServerConnection() {
@@ -68,8 +70,18 @@ function appServerConnection() {
   return { options: {}, url: configuredUrl };
 }
 
-parseInvocation(process.argv.slice(2));
+const args = parseInvocation(process.argv.slice(2));
 const connection = appServerConnection();
+if (args.includes("--startup-oauth") || args.includes("--print-startup-config")) {
+  try {
+    await startupRpc(connection, args);
+  } catch {
+    fail("could not read startup requirements from the configured app-server", 1);
+  }
+  // Drain the one-shot response before exiting without starting the chat relay.
+  await new Promise((resolve) => process.stdout.write("", resolve));
+  process.exit(0);
+}
 let policy, maxPayload, handshakeTimeout, resumeTimeout, rpcSlowMs;
 try {
   policy = retryPolicy(process.env, (message) => log(message));
