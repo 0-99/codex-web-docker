@@ -15,11 +15,6 @@ async function start(t, endpoint, action, wait, options = {}) {
 
   endpoint.listen(0, "127.0.0.1");
   await once(endpoint, "listening");
-  const reservation = net.createServer();
-  reservation.listen(0, "127.0.0.1");
-  await once(reservation, "listening");
-  const port = reservation.address().port;
-  await new Promise((resolve) => reservation.close(resolve));
   const proxy = path.join(home, "relay.mjs");
   const module = new URL(
     "../../docker/codex-app-server-proxy.mjs",
@@ -30,6 +25,23 @@ async function start(t, endpoint, action, wait, options = {}) {
     `#!/usr/bin/env node\nimport ${JSON.stringify(module.href)};\n`,
     { mode: 0o755 },
   );
+  t.after(() => endpoint.close());
+  return startBackend(t, home, {
+    CODEX_CLI_PATH: proxy,
+    CODEX_APP_SERVER_URL: `ws://127.0.0.1:${endpoint.address().port}`,
+    CODEX_APP_SERVER_RETRY_MAX_ATTEMPTS: "1",
+    CODEX_APP_SERVER_RETRY_DELAYS_MS: String(wait),
+    CODEX_APP_SERVER_RECONNECT_FAILURE_ACTION: action,
+    ...options,
+  });
+}
+
+async function startBackend(t, home, options) {
+  const reservation = net.createServer();
+  reservation.listen(0, "127.0.0.1");
+  await once(reservation, "listening");
+  const port = reservation.address().port;
+  await new Promise((resolve) => reservation.close(resolve));
   const backend = childProcess(
     process.execPath,
     ["src/server/main.js", "--host", "127.0.0.1", "--port", String(port)],
@@ -37,17 +49,11 @@ async function start(t, endpoint, action, wait, options = {}) {
       HOME: home,
       CODEX_HOME: path.join(home, "cli"),
       CODEX_WEB_USER_DATA_DIR: path.join(home, "web"),
-      CODEX_CLI_PATH: proxy,
-      CODEX_APP_SERVER_URL: `ws://127.0.0.1:${endpoint.address().port}`,
-      CODEX_APP_SERVER_RETRY_MAX_ATTEMPTS: "1",
-      CODEX_APP_SERVER_RETRY_DELAYS_MS: String(wait),
-      CODEX_APP_SERVER_RECONNECT_FAILURE_ACTION: action,
       ...options,
     },
   );
   t.after(async () => {
     await backend.stop();
-    endpoint.close();
     await fs.rm(home, { recursive: true, force: true });
   });
   const base = `http://127.0.0.1:${port}/__backend/`;
@@ -60,6 +66,61 @@ async function start(t, endpoint, action, wait, options = {}) {
     }
   };
   return { backend, snapshot, base };
+}
+
+// Use the native stdio protocol without a proxy or a managed retry budget.
+// A rejected configuration used to reopen the headless dialog in a tight loop.
+for (const [kind, expected] of [
+  ["permanent", 1],
+  ["transient", 3],
+]) {
+  const error =
+    kind === "permanent"
+      ? { code: -32602, message: "Invalid configuration" }
+      : {
+          code: -32603,
+          message: "Timeout",
+          data: { reason: "cloudRequirements", errorCode: "Timeout" },
+        };
+  test(
+    `Desktop bounds native helper launches for ${kind} policy failures`,
+    {
+      timeout: 15000,
+    },
+    async (t) => {
+      const home = await fs.mkdtemp(path.join(os.tmpdir(), "web-native-"));
+      const cli = path.join(home, "codex");
+      const calls = path.join(home, "calls");
+      await fs.writeFile(
+        cli,
+        `#!/usr/bin/env node
+const fs = require("node:fs");
+fs.appendFileSync(${JSON.stringify(calls)}, "x");
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id } = JSON.parse(line);
+  console.log(JSON.stringify({ id, error: ${JSON.stringify(error)} }));
+});
+`,
+        { mode: 0o755 },
+      );
+      const { snapshot } = await startBackend(t, home, {
+        CODEX_CLI_PATH: cli,
+        CODEX_APP_SERVER_URL: "",
+      });
+      await until(async () => {
+        const state = await snapshot();
+        if (state?.failureKind === "startup-policy") return true;
+        const attempts = await fs.readFile(calls, "utf8").catch(() => "");
+        assert.ok(attempts.length <= expected, "native helper relaunched");
+        return false;
+      }, "native policy failure");
+      await delay(500);
+      const state = await snapshot();
+      assert.equal(state.enabled, true);
+      assert.equal(state.failureKind, "startup-policy");
+      assert.equal(await fs.readFile(calls, "utf8"), "x".repeat(expected));
+    },
+  );
 }
 
 // A standalone proxy test cannot detect Desktop killing the helper at 30 s.

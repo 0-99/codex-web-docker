@@ -7,7 +7,7 @@
 -          n = performance.now() + (t.timeoutMs ?? 3e4);
 +          // The Web proxy bounds each connection and policy RPC. A deadline
 +          // across all attempts would restart its retry schedule from zero.
-+          managed = globalThis.__codexWebStartup != null,
++          managed = globalThis.__codexWebStartup?.managed === true,
 +          n = managed ? Infinity : performance.now() + (t.timeoutMs ?? 3e4);
          if (!t.signOut && !e.legacy) {
            let t = e.session ?? e.openOAuth(),
@@ -69,25 +69,55 @@
                clearTimeout(o);
              }
            }
-@@ -456,6 +463,21 @@
+@@ -456,7 +463,23 @@
              if (((u = "node-permissions"), !(0, v.V)(m))) return !1;
              return ((P = m), !0);
            } catch (m) {
-+            // The proxy owns transport retries. A rejected policy must not
-+            // trigger headless Retry or automatic sign-out. Allow one explicit
-+            // gateway challenge and keep HTTP available on terminal failure.
+-            if (
++            // The proxy owns its retry schedule. Keep Desktop's bounded
++            // transport retries for native CLI calls, but never let a headless
++            // dialog restart the budget, repeat login or sign the user out.
 +            const web = globalThis.__codexWebStartup;
 +            if (web) {
 +              if (!web.exhausted && !web.loginAttempted && null != g &&
 +                  m instanceof s.kK && "config-server-login" === m.reason) {
 +                web.loginAttempted = true;
-+                if ("retry" === (await g.then(k))) continue;
++                if ("retry" === (await g.then(k))) {
++                  f = null;
++                  p = 0;
++                  continue;
++                }
 +              }
 +              // A second challenge retains the OAuth helper in the transport.
 +              if (web.loginAttempted && g) (await g).session?.close();
-+              web.fail();
-+              return !1;
-+            }
-             if (
++            } else if (
                null != g &&
                m instanceof s.kK &&
+               "config-server-login" === m.reason
+@@ -465,13 +488,14 @@
+               ((e = !1), (f = null), (p = 0));
+               continue;
+             }
+-            if (!d && (0, c.R)(m)) {
++            if (!web && !d && (0, c.R)(m)) {
+               ((e = !0), (p = 0), (f = null));
+               continue;
+             }
+             let t = m instanceof s.kK ? m.reason : u,
+               n = 1e3 * 2 ** (p - 1),
+               o =
++                !web?.managed && !web?.loginAttempted &&
+                 "policy-read" === u &&
+                 null != f &&
+                 !e &&
+@@ -488,6 +512,10 @@
+             ) {
+               await new Promise((e) => setTimeout(e, n));
+               continue;
++            }
++            if (web) {
++              web.fail();
++              return !1;
+             }
+             let { showStartupRecoveryDialog: i } = await a
+                 .e(113)

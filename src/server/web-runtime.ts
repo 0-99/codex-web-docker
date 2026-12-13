@@ -10,8 +10,9 @@ import { startRemotePairing } from "./remote-pairing";
 
 declare global {
   // Desktop's policy reader runs in this process before it creates any chat
-  // relays. Keep its retry decision private to the managed Web backend.
+  // relays. Only an external proxy owns the transport retry schedule.
   var __codexWebStartup: {
+    managed: boolean;
     exhausted: boolean;
     loginAttempted: boolean;
     signIn: (url?: string) => void;
@@ -126,7 +127,9 @@ export async function installWebRuntime(
   const history: Status[] = [status];
   const streams = new Set<ServerResponse>();
   const snapshot = () => ({
-    enabled,
+    // Healthy native sessions have no relay to report. Only surface a
+    // pending sign-in or a terminal startup error in that mode.
+    enabled: enabled || status.phase === "startup-login" || status.phase === "failed",
     backendReady: true,
     ...status,
     serverTime: Date.now(),
@@ -171,6 +174,7 @@ export async function installWebRuntime(
   // Desktop validates the destination before handing it to this process.
   let loginUrl: string | undefined;
   const startup = {
+    managed: enabled,
     exhausted: false,
     loginAttempted: false,
     signIn(url?: string) {
@@ -183,15 +187,16 @@ export async function installWebRuntime(
         publish({ phase: "failed", failureKind: "startup-policy", updatedAt: Date.now() });
     },
   };
+  globalThis.__codexWebStartup = startup;
+  // A user gesture opens a new tab. Apply the same Web session and origin
+  // boundary as pairing, without accepting a redirect URL from the browser.
+  app.post(pathAtBase(basePath, "__backend/startup-login"), async (request, reply) => {
+    reply.header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer");
+    if (!sameOrigin(request.headers)) return reply.code(403).send();
+    if (!loginUrl) return reply.code(410).send();
+    return reply.redirect(loginUrl, 303);
+  });
   if (enabled) {
-    // A user gesture opens a new tab. Apply the same Web session and origin
-    // boundary as pairing, without accepting a redirect URL from the browser.
-    app.post(pathAtBase(basePath, "__backend/startup-login"), async (request, reply) => {
-      reply.header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer");
-      if (!sameOrigin(request.headers)) return reply.code(403).send();
-      if (!loginUrl) return reply.code(410).send();
-      return reply.redirect(loginUrl, 303);
-    });
     const token = randomBytes(32).toString("hex");
     server = net.createServer((socket) => {
       let buffer = "";
@@ -299,7 +304,6 @@ export async function installWebRuntime(
     });
     address = `${(server.address() as net.AddressInfo).port}:${token}`;
     process.env.CODEX_WEB_STATUS_ADDRESS = address;
-    globalThis.__codexWebStartup = startup;
   }
   app.addHook("preClose", async () => {
     for (const stream of streams) stream.end();
