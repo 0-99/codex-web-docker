@@ -91,7 +91,7 @@ addition to these delays. The sequence resets after successful recovery.
 | Variable                                    | Default                       | Purpose                                                                             |
 | ------------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------- |
 | `CODEX_APP_SERVER_MAX_PAYLOAD`              | `104857600`                   | Maximum WebSocket message size in bytes                                             |
-| `CODEX_APP_SERVER_HANDSHAKE_TIMEOUT_MS`     | `10000`                       | Timeout for each connection and `initialize` attempt                                |
+| `CODEX_APP_SERVER_HANDSHAKE_TIMEOUT_MS`     | `10000`                       | Timeout per connection, initialization, startup policy read or logout              |
 | `CODEX_APP_SERVER_RETRY_DELAYS_MS`          | `10000,10000,20000,30000`     | Comma-separated retry waits in milliseconds; repeat the last value                  |
 | `CODEX_APP_SERVER_RETRY_MAX_ATTEMPTS`       | `0`                           | Retries after the first attempt; `0` means unlimited                                |
 | `CODEX_APP_SERVER_RESUME_TIMEOUT_MS`        | `30000`                       | Timeout for each thread restoration                                                 |
@@ -112,9 +112,26 @@ manual live tests. No production configuration is changed automatically.
 For example, `CODEX_APP_SERVER_RETRY_DELAYS_MS=5000,15000` and
 `CODEX_APP_SERVER_RETRY_MAX_ATTEMPTS=8` make one initial attempt and at most eight
 retries, waiting 5 seconds before the first retry and 15 seconds thereafter.
-The proxy still enforces a timeout on each attempt. Desktop `26.1007.30912`
-keeps local stdio initialization pending after its diagnostic timeout, so no
-fork timeout patch is needed. Other transports retain upstream behavior.
+The proxy still enforces a timeout on each attempt. During startup the Web
+proxy owns the retry schedule while Desktop waits for the server policy.
+The countdown remains visible even when the schedule exceeds 30 seconds.
+If retries run out during startup or after a chat disconnect, `exit` stops
+only the proxy and leaves the Web backend running. With `terminate-parent`
+the Web backend exits with code 143 so Docker can apply its restart policy.
+The backend receives the exhaustion report directly, even when Desktop runs
+the relay inside a utility process. Native CLI timeouts are unchanged.
+
+The first policy read shares the connection retry budget, including timeouts,
+disconnects and transient server errors. Invalid, oversized or rejected policy
+responses stop startup with a visible error. Correct the cause and restart the
+Web backend. A permanent rejection does not trigger a container restart loop.
+
+If your organization requires configuration server sign-in, open the Web UI
+and select **Sign in to configuration server**. Complete the provider flow in
+the new tab within Desktop's five-minute window. The sign-in URL is available
+only during that challenge and is excluded from status history. Login, cancel
+and logout are never automatically replayed. A failed or repeated challenge
+requires restarting the Web backend.
 Upstream also reloads browser tabs after a lost browser-to-backend IPC
 connection; external app-server recovery is handled separately by the proxy.
 
@@ -166,12 +183,13 @@ browser language.
 
 ## Upgrading the web image
 
-The bundled Desktop is `26.1007.30912`. Updating this image replaces the web
+The bundled Desktop is `26.1209.22210`. Updating this image replaces the web
 interface and bridge; it does not update the independently managed app-server.
-The upstream Nix package now pins CLI `0.162.0-alpha.17.2`, but that alpha CLI
-is not included in the Docker image and is not an automatic upgrade requirement
-for an existing deployment. Check the actual app-server version in the test
-stack before deciding whether a separate CLI upgrade is needed.
+The Web image uses the external CLI for startup policy and authentication as
+well as chats. The proxy opens a separate connection for Desktop's startup
+helper. It reads the server version and configuration requirements from the
+same endpoint as the chat relay. Check the companion CLI version against
+`dependency-pins.json` before upgrading.
 
 Keep the current endpoint, base path, networks and persistent volumes. Back up
 web-side state before testing the newer Desktop, and retain the previous image

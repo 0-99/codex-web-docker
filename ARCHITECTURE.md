@@ -73,6 +73,8 @@ extracted Desktop application. Do not fold these modules into Desktop bundles.
 | Location | Responsibility |
 | --- | --- |
 | `docker/codex-app-server-proxy.mjs` | JSONL/WebSocket bridge, connection generations, outstanding requests and thread recovery |
+| `docker/startup-rpc.mjs` | Separate Desktop startup policy and gateway OAuth exchange with the configured server |
+| `scripts/prepare_web_assets.mjs` | Resolve Desktop modules and lazy assets below the configured base path |
 | `docker/retry-policy.mjs` | New retry schedule and deprecated environment compatibility |
 | `docker/proxy-status.mjs` | Private status reporting; stdout stays exclusively app-server RPC |
 | `src/server/web-runtime.ts` | Status aggregation, JSON/SSE endpoints and injection of fork-owned browser assets |
@@ -82,15 +84,27 @@ extracted Desktop application. Do not fold these modules into Desktop bundles.
 `main.ts` installs the extension and wraps IPC dispatch with a browser-language
 context. The Electron shim reads that context without overwriting settings;
 Desktop still resolves `localeOverride`. No new webview patch is needed for
-status or mobile layout. Desktop `26.1007.30912` still keeps local stdio
+status or mobile layout. Desktop `26.1209.22210` still keeps local stdio
 initialization pending, so the former fork timeout patch has been removed.
 Most extracted-code patches track upstream. The fork also patches the profile
 Help submenu to show its build revision and guards the Desktop tool override
 factories for an external app-server. Those guards leave authentication,
 workspace settings and other startup overrides intact.
 
-Each proxy reports states over an authenticated loopback TCP connection created
-by the backend. Its ephemeral port and random token are inherited through
+The startup helper and chat proxy report states over authenticated loopback TCP
+connections created by the backend. The helper owns the initial retry countdown.
+Its normal exit leaves the panel waiting for the chat relay. Desktop runs the
+chat relay under a utility process, so the Web backend handles
+`terminate-parent` on an authenticated retry exhaustion report. A disconnected
+reporter alone cannot trigger a restart.
+
+Only the initial policy read may be replayed after initialization. The native
+CLI retains Desktop's timeouts and bounded transport retries. Both launch modes
+show permanent startup failures in the browser and skip the headless recovery
+dialog, which would otherwise repeatedly select Retry. The backend keeps a
+validated gateway URL in memory during login and offers it via a same-origin
+POST under the existing Web authentication hook.
+The backend passes its ephemeral port and random token through
 `CODEX_WEB_STATUS_ADDRESS`, never included in the public status snapshot.
 Status clients receive only phases, counts and timing, not RPC payloads or
 thread contents. Backend availability and app-server readiness remain distinct.
@@ -110,7 +124,7 @@ The fork also carries changes predating these runtime modules:
 | Docker image, platform CI and Compose | Fork-owned files; retain the build/runtime dependency split and non-root user |
 | Base-path support | Validation is isolated in `src/server/base-path.ts`; URL routing still needs integration in `main.ts`, browser `routes.ts`, `shim.ts`, `files.ts` and the PWA manifest |
 | Runtime dependencies | `package.json` and its lockfile include the production/build split and runtime `tslib`; reconcile new upstream dependencies before regenerating the lockfile |
-| Extracted Desktop timeout | Former fork patch removed after the upstream upgrade; an integration test checks that local stdio still waits without rejecting initialization |
+| Extracted Desktop timeout | Desktop already waits for local stdio initialization. The separate startup policy helper uses `app-host-startup-retries.patch` to preserve the Web retry budget |
 
 Patches are for the extracted, generated Desktop code. Keep small integrations
 in editable upstream TypeScript visible in Git; converting them to install-time

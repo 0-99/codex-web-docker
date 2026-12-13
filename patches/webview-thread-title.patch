@@ -1,14 +1,16 @@
---- a/webview/assets/local-conversation-thread-c8c5e92ea89e.js
-+++ b/webview/assets/local-conversation-thread-c8c5e92ea89e.js
-@@ -18850,6 +18850,11 @@
-   isScrollToTopEnabled: x,
-   usesUnifiedTimeline: C,
- }) {
-+  let codexHostedWindowTitle = X(Un, { hostId: i, threadId: t });
-+  (0, $A.useEffect)(() => {
-+    let title = codexHostedWindowTitle?.trim();
-+    title && (document.title = `${title} | Codex`);
-+  }, [codexHostedWindowTitle]);
-   let w = he(nn),
-     T = (0, $A.useContext)(hh) === `activity`;
-   X(Ua, s ? { hostId: i, threadId: t } : null);
+--- a/webview/assets/async/126753.6e69b8e2d3.js
++++ b/webview/assets/async/126753.6e69b8e2d3.js
+@@ -10815,6 +10815,13 @@
+           getScrollElement: t9,
+           subscribeToLayoutResize: nt,
+         } = t1;
++      const hostedThreadTitle = (0, o.L7)(
++        (0, l.WT)(y.HX, { hostId: p, threadId: n }),
++      );
++      (0, c.useEffect)(() => {
++        const title = hostedThreadTitle?.trim();
++        if (title) document.title = `${title} | Codex`;
++      }, [hostedThreadTitle]);
+       (0, c.useEffect)(() => t3(() => tN.allowNextFetch()), [t3, tN]);
+       let nc = (0, ew.K)(async (e, t) => {
+         let n,

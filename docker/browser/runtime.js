@@ -31,7 +31,19 @@
   const summary = document.createElement("summary");
   const list = document.createElement("ul");
   details.append(summary, list);
-  panel.append(title, countdown, details);
+  // Use native form navigation so popup blockers see a direct user gesture.
+  // The backend redirects only while Desktop has a pending OAuth challenge.
+  const login = document.createElement("form");
+  login.hidden = true;
+  login.method = "post";
+  login.enctype = "text/plain";
+  login.target = "_blank";
+  login.rel = "noopener";
+  login.action = new URL("__backend/startup-login", document.baseURI).href;
+  const signIn = document.createElement("button");
+  signIn.type = "submit";
+  login.append(signIn);
+  panel.append(title, countdown, login, details);
   document.body.append(panel);
 
   let state;
@@ -43,6 +55,8 @@
   const messages = {
     de: {
       "backend-ready": "Web-Backend bereit",
+      "startup-login": "Deine Organisation erfordert eine Anmeldung.",
+      signIn: "Am Konfigurationsserver anmelden",
       connecting: "Verbindung zum App-Server wird hergestellt …",
       "retry-wait": "App-Server nicht erreichbar · wir warten weiter",
       connected: "App-Server verbunden",
@@ -52,6 +66,7 @@
         "App-Server verbunden · ein Thread konnte nicht wiederhergestellt werden",
       failed: "Verbindung beendet · bitte Serverprotokoll prüfen",
       failureKinds: {
+        "startup-policy": "Startkonfiguration konnte nicht geladen werden. Konfiguration prüfen und Web-Backend neu starten.",
         "retry-exhausted": "App-Server nach mehreren Versuchen nicht erreichbar",
         "relay-disconnected": "App-Server-Relay beendet · bitte Serverprotokoll prüfen",
       },
@@ -74,6 +89,8 @@
     },
     en: {
       "backend-ready": "Web backend ready",
+      "startup-login": "Your organization requires sign-in.",
+      signIn: "Sign in to configuration server",
       connecting: "Connecting to app-server …",
       "retry-wait": "App-server unavailable · still waiting",
       connected: "App-server connected",
@@ -82,6 +99,7 @@
       degraded: "App-server connected · a thread could not be restored",
       failed: "Connection stopped · please check the server log",
       failureKinds: {
+        "startup-policy": "Could not load startup policy. Check configuration and restart the Web backend.",
         "retry-exhausted": "App-server unavailable after repeated attempts",
         "relay-disconnected": "App-server relay stopped · please check the server log",
       },
@@ -109,6 +127,8 @@
     const language = navigator.language || root.lang;
     const text =
       messages[language?.toLowerCase().startsWith("de") ? "de" : "en"];
+    login.hidden = disconnected || state.phase !== "startup-login";
+    if (signIn.textContent !== text.signIn) signIn.textContent = text.signIn;
     const starting = Boolean(document.querySelector(".startup-loader"));
     panel.dataset.starting = String(starting);
     if (wasStarting !== starting) details.open = starting;

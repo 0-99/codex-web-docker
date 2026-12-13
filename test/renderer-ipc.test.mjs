@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
+import { serialize } from "@ungap/structured-clone";
 import { WebSocket } from "ws";
 import electron from "../src/server/electron/index.js";
 import server from "../src/server/main.js";
@@ -157,7 +158,8 @@ test(
       client.send({
         type: "message-port-message",
         portId: "shared-id",
-        data: marker,
+        data: serialize(marker),
+        portIds: [],
       });
     }
     await until(() => ports.length === 2);
@@ -168,8 +170,10 @@ test(
       );
       port.start();
     }
+    // Native ports deliver buffered data asynchronously after start().
+    await until(() => received.length === 2);
     assert.deepEqual(
-      received.map(({ marker, value }) => [marker, value]),
+      received.map(({ marker, value }) => [marker, value]).sort(),
       [
         ["A", "A"],
         ["B", "B"],

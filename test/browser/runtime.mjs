@@ -41,13 +41,14 @@ test(
     <style>
       /* Upstream's viewport rule plus the chat's flex/scroll structure. */
       body { margin: 0; height: 100vh; } #root { height: 100vh; }
-      .zoom-adjusted-viewport { height: calc(100vh / var(--codex-window-zoom, 1)); zoom: var(--codex-window-zoom, 1); }
+      [data-app-shell-frame] { zoom: var(--codex-window-zoom, 1); }
       .main-surface { height: 100%; display: flex; flex-direction: column; }
       .startup-loader { height: 100%; display: grid; place-items: center; }
       .messages { flex: 1; min-height: 0; overflow: auto; }
       textarea { box-sizing: border-box; height: 72px; flex-shrink: 0; width: 100%; }
     </style></head><body><div id="root"><div class="startup-loader">Codex</div></div></body></html>`,
     );
+    app.get("/nested/signed-in", () => "Signed in");
     app.get("/nested/", (_, reply) => reply.type("text/html").send(html));
     await app.listen({ host: "127.0.0.1", port: 0 });
     browser = await chromium.launch(launch);
@@ -67,6 +68,18 @@ test(
       .getByRole("status")
       .filter({ hasText: "Web-Backend bereit" })
       .waitFor();
+    // A real user click must open a new tab even on a nested deployment.
+    // Keep the entire test on loopback and verify that no opener survives.
+    globalThis.__codexWebStartup.signIn(new URL("signed-in", page.url()).href);
+    const button = page.getByRole("button", { name: "Am Konfigurationsserver anmelden" });
+    const newTab = context.waitForEvent("page", { timeout: 5000 });
+    await button.click();
+    const tab = await newTab;
+    await tab.waitForURL("**/nested/signed-in", { timeout: 5000 });
+    assert.equal(await tab.evaluate(() => window.opener), null);
+    await tab.close();
+    globalThis.__codexWebStartup.signIn();
+    await button.waitFor({ state: "hidden" });
     reporter.update("retry-wait", { attempt: 1, retryAt: Date.now() + 3000 });
     await page
       .getByText("App-Server nicht erreichbar · wir warten weiter", {
@@ -86,7 +99,7 @@ test(
       .waitFor();
     await page.evaluate(() => {
       document.querySelector("#root").innerHTML =
-        '<div class="zoom-adjusted-viewport"><main class="main-surface"><header>Codex</header><div class="messages"><div style="height:2000px">Conversation</div></div><textarea aria-label="Message"></textarea></main></div>';
+        '<div data-codex-viewport style="height:100svh"><div data-app-shell-frame style="height:calc(100svh / var(--codex-window-zoom, 1))"><main class="main-surface"><header>Codex</header><div class="messages"><div style="height:2000px">Conversation</div></div><textarea aria-label="Message"></textarea></main></div></div>';
     });
     await page.locator("#codex-web-status").waitFor({ state: "hidden" });
     reporter.update("rpc-waiting", { rpcMethod: "thread/start" });
@@ -185,10 +198,11 @@ test(
       () =>
         Math.abs(
           document
-            .querySelector(".zoom-adjusted-viewport")
+            .querySelector("[data-app-shell-frame]")
             .getBoundingClientRect().bottom - 600,
         ) < 1,
     );
+    assert.equal((await page.locator("[data-codex-viewport]").boundingBox()).height, 600);
     const clippedBounds = await composer.boundingBox();
     assert.ok(clippedBounds.y + clippedBounds.height <= 601);
     await page.evaluate(() => window.dispatchEvent(new Event("resize")));

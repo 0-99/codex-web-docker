@@ -50,6 +50,10 @@ test("serves the complete application below a configured base path", async (t) =
     /<link rel="manifest" href="\/my\/example\/subdir\/manifest\.json" crossorigin="use-credentials" \/>/,
   );
 
+  // A root-relative entry script or modulepreload silently breaks nested
+  // deployments even when the wrapper and its own preload return HTTP 200.
+  assert.doesNotMatch(indexHtml, /(?:src|content)="\/assets\//);
+  assert.match(indexHtml, /content="\.\/assets\/async\/[^"]+\.js"/);
   assert.equal((await fetch(`${applicationUrl}assets/preload.js`)).status, 200);
   assert.equal((await fetch(`${applicationUrl}thread/example`)).status, 200);
   assert.equal(

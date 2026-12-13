@@ -118,20 +118,19 @@ for (let startupRun = 1; startupRun <= 5; startupRun++)
         if (url.hostname !== "127.0.0.1") return route.abort();
         // Expose the actual startup decision inputs without overriding any gate.
         // A blank splash must explain what it is waiting for in CI diagnostics.
-        if (/\/app-initial-[^/]+\.js$/.test(url.pathname)) {
+        if (/\/925098\.bb78be93a0\.js$/.test(url.pathname)) {
           const response = await route.fetch();
           const source = await response.text();
-          const marker = "}) {\n  return i || r\n    ? `login`";
-          assert.ok(source.includes(marker), "locate Desktop startup decision");
+          const marker = /return i \|\| r\s+\? "login"/;
+          assert.match(source, marker, "locate Desktop startup decision");
           return route.fulfill({
             response,
-            body: source.replace(
-              marker,
-              "}) {\n  window.__CODEX_CI_STARTUP__ = arguments[0];\n  return i || r\n    ? `login`",
+            body: source.replace(marker, (match) =>
+              `window.__CODEX_CI_STARTUP__ = { projectlessOnboardingCompleted: d, workspaceRootsIsLoading: h, isOnboardingContextLoading: c }; ${match}`,
             ),
           });
         }
-        if (/\/onboarding-page-[^/]+\.js$/.test(url.pathname)) {
+        if (/\/579485\.015c552ac7\.js$/.test(url.pathname)) {
           const response = await route.fetch();
           // These probes target symbols in the pinned upstream Desktop bundle.
           // Formatting gives the string markers predictable whitespace; symbol
@@ -139,28 +138,16 @@ for (let startupRun = 1; startupRun <= 5; startupRun++)
           const source = await format(await response.text(), {
             parser: "babel",
           });
-          const marker =
-            /isLoading:\s*g\s*\|\|\s*\(l\s*&&\s*d\)\s*\|\|\s*t\s*\|\|\s*p\s*\|\|\s*\(n\s*!==\s*`welcome`\s*&&\s*!r\s*&&\s*e\s*==\s*null\)/;
-          assert.ok(marker.test(source), "locate Desktop onboarding readiness");
+          const marker = /isLoading:\s*S \|\| \(m && f\) \|\| t \|\| v \|\| \("welcome" !== n && !i && null == e\)/;
+          assert.match(source, marker, "locate Desktop onboarding readiness");
           return route.fulfill({
             response,
             body: source
-              // Record inputs, then return the original isLoading expression
-              // via the comma operator. Do not force any readiness/auth gate.
-              .replace(
-                marker,
-                (match) =>
-                  `isLoading: (window.__CODEX_CI_ONBOARDING__ = { previous: e, advancing: t, override: n, welcomePending: r, chatgpt: l, contextLoading: d, statsigLoading: p, teenLoading: g }, ${match.slice(match.indexOf(":") + 1)})`,
+              .replace(marker, (match) =>
+                `isLoading: (window.__CODEX_CI_ONBOARDING__ = { previous: e, advancing: t, override: n, welcomePending: i, chatgpt: m, contextLoading: f, statsigLoading: v, teenLoading: S }, ${match.slice(match.indexOf(":") + 1)})`,
               )
-              // Observe the chosen wizard step and the splash's focus wait
-              // separately so a stuck page shows which transition is blocked.
-              .replace(
-                "  switch (n) {\n    case Z.Start:",
-                "  window.__CODEX_CI_ONBOARDING_STEP__ = n;\n  switch (n) {\n    case Z.Start:",
-              )
-              .replace(
-                "  let w = r && f ? o : void 0,",
-                "  window.__CODEX_CI_SPLASH__ = { showSplash: r, focused: u, waitForFocus: c, animate: f };\n  let w = r && f ? o : void 0,",
+              .replace(/switch \(n\) \{\s+case en.bJ.Start:/, (match) =>
+                `window.__CODEX_CI_ONBOARDING_STEP__ = n; ${match}`,
               ),
           });
         }
@@ -215,7 +202,6 @@ for (let startupRun = 1; startupRun <= 5; startupRun++)
           startup: window.__CODEX_CI_STARTUP__,
           onboarding: window.__CODEX_CI_ONBOARDING__,
           step: window.__CODEX_CI_ONBOARDING_STEP__,
-          splash: window.__CODEX_CI_SPLASH__,
         }));
         console.log(
           `Cold start ${startupRun} readiness: ${JSON.stringify(readiness)}`,
@@ -248,10 +234,15 @@ for (let startupRun = 1; startupRun <= 5; startupRun++)
             );
           }
         }
+        // The welcome animation can outlive the last Skip button. Sending
+        // navigation before the main composer mounts loses the requested route.
+        await page.locator('[contenteditable="true"]:visible').first().waitFor({ timeout: 45_000 });
         await page.evaluate(
           (id) =>
             window.dispatchEvent(
               new MessageEvent("message", {
+                source: window,
+                origin: window.location.origin,
                 data: { type: "navigate-to-route", path: `/local/${id}` },
               }),
             ),
@@ -299,7 +290,18 @@ for (let startupRun = 1; startupRun <= 5; startupRun++)
         await until(async () => {
           const b = await composer.boundingBox();
           return b && b.y >= 0 && b.y + b.height <= 401;
-        }, "composer follows the visual viewport");
+        }, "composer follows the visual viewport").catch(async (error) => {
+          // Capture only dimensions and layout identifiers, never chat data.
+          const layout = await composer.evaluate((element) => {
+            const boxes = [];
+            for (let node = element; node; node = node.parentElement) {
+              const { y, height } = node.getBoundingClientRect();
+              boxes.push([node.tagName, node.className?.toString().slice(0, 60), y, height]);
+            }
+            return boxes;
+          });
+          throw new Error(`${error.message}: ${JSON.stringify(layout)}`, { cause: error });
+        });
         await page.evaluate(() => {
           delete window.visualViewport.height;
           window.visualViewport.dispatchEvent(new Event("resize"));
@@ -327,6 +329,8 @@ for (let startupRun = 1; startupRun <= 5; startupRun++)
         await page.evaluate(() =>
           window.dispatchEvent(
             new MessageEvent("message", {
+              source: window,
+              origin: window.location.origin,
               data: {
                 type: "navigate-to-route",
                 path: "/settings/connections/computer",
@@ -370,7 +374,7 @@ for (let startupRun = 1; startupRun <= 5; startupRun++)
         });
         await fs.writeFile(`${artifact}.html`, await page.content());
         throw new Error(
-          `${e.message}\nStartup: ${JSON.stringify(await page.evaluate(() => window.__CODEX_CI_STARTUP__))}\nOnboarding: ${JSON.stringify(await page.evaluate(() => window.__CODEX_CI_ONBOARDING__))}\nStep: ${JSON.stringify(await page.evaluate(() => ({ step: window.__CODEX_CI_ONBOARDING_STEP__, splash: window.__CODEX_CI_SPLASH__ })))}\nRPC: ${JSON.stringify(gateway.traffic)}\nURL: ${page.url()}\nBrowser: ${diagnostics.slice(-15).join("\n")}\nPage: ${(await page.locator("body").innerText()).slice(-5000)}\nErrors: ${errors.join("\n")}\nBackend: ${backend.log()}\nApp-server: ${appServer.log()}`,
+          `${e.message}\nStartup: ${JSON.stringify(await page.evaluate(() => window.__CODEX_CI_STARTUP__))}\nOnboarding: ${JSON.stringify(await page.evaluate(() => window.__CODEX_CI_ONBOARDING__))}\nStep: ${JSON.stringify(await page.evaluate(() => ({ step: window.__CODEX_CI_ONBOARDING_STEP__ })))}\nRPC: ${JSON.stringify(gateway.traffic)}\nURL: ${page.url()}\nBrowser: ${diagnostics.slice(-15).join("\n")}\nPage: ${(await page.locator("body").innerText()).slice(-5000)}\nErrors: ${errors.join("\n")}\nBackend: ${backend.log()}\nApp-server: ${appServer.log()}`,
           { cause: e },
         );
       }

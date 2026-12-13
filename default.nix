@@ -16,10 +16,11 @@ flake-utils.lib.eachSystem systems (
   system:
   let
     pkgs = import nixpkgs { inherit system; };
-    appVersion = "26.1007.30912";
+    nodejs = pkgs.nodejs_24;
+    appVersion = "26.1209.22210";
     codexZip = pkgs.fetchurl {
       url = "https://persistent.oaistatic.com/codex-app-prod/ChatGPT-darwin-arm64-${appVersion}.zip";
-      hash = "sha256-tpmowtWi8jysWdxnOI4lr0v1/C+2qzD/okOpaOT4FaM=";
+      hash = "sha256-vEedtV4+iQzGhXnfPmP4TdgmrpIv7OGXFx8LKDOfaXE=";
     };
     codex = self.packages.${system}.codex;
   in
@@ -29,7 +30,8 @@ flake-utils.lib.eachSystem systems (
 
       packages = [
         codex
-        pkgs.nodejs
+        nodejs
+        (pkgs.yarn.override { inherit nodejs; })
         pkgs.ripunzip
         pkgs.patch
       ];
@@ -37,7 +39,7 @@ flake-utils.lib.eachSystem systems (
 
     packages =
       let
-        nodeSources = pkgs.srcOnly pkgs.nodejs;
+        nodeSources = pkgs.srcOnly nodejs;
         npmDeps = pkgs.importNpmLock {
           npmRoot = ./.;
         };
@@ -59,7 +61,7 @@ flake-utils.lib.eachSystem systems (
 
           nativeBuildInputs = [
             pkgs.importNpmLock.npmConfigHook
-            pkgs.nodejs
+            nodejs
             pkgs.python3
             pkgs.removeReferencesTo
           ]
@@ -89,6 +91,7 @@ flake-utils.lib.eachSystem systems (
       in
       {
         default = pkgs.buildNpmPackage {
+          inherit nodejs;
           HOSTED_CODEX_APP_ZIP = codexZip;
 
           pname = "codex-web";
@@ -119,6 +122,9 @@ flake-utils.lib.eachSystem systems (
             echo "Installing server and package metadata"
             cp package.json README.md "$packageOut/"
             cp -r src/server "$packageOut/src/"
+            # The backend always serves the Web runtime assets. Keep the
+            # socket helper beside the same production dependencies.
+            cp -r docker "$packageOut/"
             find "$packageOut/src/server" -type f ! -name '*.js' -delete
 
             echo "Installing upstream app"
@@ -130,7 +136,7 @@ flake-utils.lib.eachSystem systems (
             rm -rf "$addon/build"
             ln -s ${betterSqlite3Native}/build "$addon/build"
 
-            makeWrapper ${pkgs.lib.getExe pkgs.nodejs} "$out/bin/codex-web" \
+            makeWrapper ${pkgs.lib.getExe nodejs} "$out/bin/codex-web" \
               --add-flags "$packageOut/src/server/main.js"
 
             runHook postInstall
@@ -139,11 +145,11 @@ flake-utils.lib.eachSystem systems (
 
         codex_remote_proxy = pkgs.writeShellApplication {
           name = "codex_remote_proxy";
-          runtimeInputs = with pkgs; [
-            bash
-            coreutils
-            websocat
+          runtimeInputs = [
+            nodejs
+            pkgs.coreutils
           ];
+          runtimeEnv.CODEX_WEB_PROXY = "${self.packages.${system}.default}/lib/node_modules/codex-web/docker/codex-app-server-proxy.mjs";
           text = builtins.readFile ./scripts/codex_remote_proxy;
         };
       };

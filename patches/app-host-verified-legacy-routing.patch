@@ -1,101 +1,106 @@
---- a/.vite/build/src-BJv5Mk7n.js
-+++ b/.vite/build/src-BJv5Mk7n.js
-@@ -54396,6 +54396,14 @@
-         throw Error(
-           `Workspace routing does not match the authenticated account`,
-         );
-+      // A cached compatibility proof belongs to one account AND user. Unlike
-+      // native workspace routing, the legacy discriminator has no built-in ID.
-+      if (r.kind === `legacy` && r.codexWebVerified != null) {
-+        let principal = qn(n);
-+        if (principal?.accountId !== r.codexWebVerified.accountId ||
-+            principal?.userId !== r.codexWebVerified.userId)
-+          throw Error(`Workspace routing does not match the authenticated account`);
-+      }
-       return { token: n, routing: r, signal: t };
-     }
-     invalidate() {
-@@ -54460,6 +54468,24 @@
-         Kn(e)?.isFedramp !== !0
-       )
-         return { kind: `legacy` };
-+      // Operators may opt into verifying a missing routing capability. Keep
-+      // the upstream version range intact: this additional path depends on an
-+      // authenticated routing proof, never on a guessed app-server version.
-+      if (
-+        !Object.hasOwn(t, `workspaceRouting`) &&
-+        process.env.CODEX_WEB_ALLOW_VERIFIED_LEGACY_ROUTING === `1` &&
-+        s?.chatgptBaseUrl == null &&
-+        s?.enforceResidency == null &&
-+        s?.application?.network == null &&
-+        Kn(e)?.isFedramp !== !0 &&
-+        this.client.options.verifyLegacyWorkspaceRouting != null
-+      ) {
-+        let verified = await this.client.options.verifyLegacyWorkspaceRouting({
-+          token: e,
-+          signal: this.controller.signal,
-+        });
-+        return { kind: `legacy`, codexWebVerified: verified };
-+      }
-       throw Error(
-         `Workspace routing is unavailable for this account and app-server version`,
-       );
---- a/.vite/build/main-CqEoQDOU.js
-+++ b/.vite/build/main-CqEoQDOU.js
-@@ -159252,6 +159252,38 @@
-             e === `local` && t.id === `local` && d.kind === `stdio`,
-         }),
-         m = new i.pn(this.options.messageChannel, {
-+          // Use Desktop's configured bootstrap URL and network-policy transport.
-+          // The verifier permits only a same-origin, unconstrained legacy route;
-+          // it neither substitutes a backend nor changes the app-server reply.
-+          verifyLegacyWorkspaceRouting: ({ token, signal }) => {
-+            if (e !== l.h || d.kind !== `stdio`)
-+              throw Error(
-+                `Legacy routing compatibility requires the local relay`,
-+              );
-+            let headers = {};
-+            g.it(headers, token, s);
-+            return globalThis.__codexWebVerifyLegacyWorkspaceRoute({
-+              token,
-+              signal,
-+              headers,
-+              accountUrl: g.dt(s, `/wham/accounts/check`),
-+              fetch: (url, init) =>
-+                this.options.applicationNetwork.fetch(url, init),
-+              readState: async () => {
-+                let [account, requirements, token] = await Promise.all([
-+                  m.sendAppServerExtensionRequest(`account/read`, {
-+                    refreshToken: !1,
-+                  }),
-+                  m.sendAppServerExtensionRequest(
-+                    `configRequirements/read`,
-+                    {},
-+                  ),
-+                  m.getAuthToken({ refreshToken: !1 }),
-+                ]);
-+                return { account, requirements, token };
-+              },
-+            });
-+          },
-           buildFlavor: this.options.buildFlavor,
-           clientInfo: { name: g.ht, title: `Codex Desktop`, version: f },
-           defaultServiceName: g.mt,
---- a/.vite/build/bootstrap-CooIJpZm.js
-+++ b/.vite/build/bootstrap-CooIJpZm.js
-@@ -666,7 +666,14 @@
-   n.signal.throwIfAborted();
-   for (let e of Object.keys(t))
-     e.toLowerCase() === `x-openai-account-routing-override` && delete t[e];
--  if (n.routing.kind === `legacy`) return e;
-+  if (n.routing.kind === `legacy`) {
-+    // The opted-in legacy path proves only the configured origin. Do not reuse
-+    // that proof for a different OpenAI service or a changed bootstrap URL.
-+    if (n.routing.codexWebVerified != null &&
-+        new URL(e).origin !== n.routing.codexWebVerified.origin)
-+      throw Error(`Legacy workspace routing destination changed`);
-+    return e;
-+  }
-   let { workspace: r } = n.routing;
-   r.accountRoutingOverride !== `NO_CONSTRAINT` &&
-     (t[`X-OpenAI-Account-Routing-Override`] = r.accountRoutingOverride);
+--- a/.vite/build/app-server-host.js
++++ b/.vite/build/app-server-host.js
+@@ -64149,6 +64149,14 @@
+               throw Error(
+                 "Workspace routing does not match the authenticated account",
+               );
++            // The legacy discriminator carries no identity. Bind a cached
++            // verification to the same account and user on every request.
++            if (i.kind === "legacy" && i.codexWebVerified != null) {
++              const principal = ud(n);
++              if (principal?.accountId !== i.codexWebVerified.accountId ||
++                  principal?.userId !== i.codexWebVerified.userId)
++                throw Error("Workspace routing does not match the authenticated account");
++            }
+             return { token: n, routing: i, signal: r };
+           }
+           invalidate(
+@@ -64224,6 +64232,20 @@
+               uc(e)?.isFedramp !== !0
+             )
+               return { kind: "legacy" };
++            // Only a missing capability permits an opt-in probe. An explicit
++            // null or any managed network requirement must remain authoritative.
++            if (!Object.hasOwn(t, "workspaceRouting") &&
++                process.env.CODEX_WEB_ALLOW_VERIFIED_LEGACY_ROUTING === "1" &&
++                o?.chatgptBaseUrl == null && o?.enforceResidency == null &&
++                o?.application?.network == null && uc(e)?.isFedramp !== true &&
++                this.client.options.verifyLegacyWorkspaceRouting != null) {
++              const signal = this.controller.signal;
++              const verified = await this.client.options.verifyLegacyWorkspaceRouting({
++                token: e, signal,
++              });
++              signal.throwIfAborted();
++              return { kind: "legacy", codexWebVerified: verified };
++            }
+             throw Error(
+               "Workspace routing is unavailable for this account and app-server version",
+             );
+@@ -77726,6 +77748,10 @@
+                   null == l ? void 0 : () => l.getBackendAuthSignal(),
+                 errorReporter: this.#eN,
+                 network: hQ,
++                // Keep AbortSignal local. The Desktop process owns the policy
++                // transport and separately observes its account boundary.
++                verifyLegacyWorkspaceRouting: ({ token }) =>
++                  i.verifyLegacyWorkspaceRouting(token),
+                 readLegacyWslCwds: n.supportsLegacyWslCwdReads
+                   ? (e, t) => i.readLegacyWslCwds(e, t)
+                   : void 0,
+--- a/.vite/build/early-bootstrap-916-acea3364d7c16253.js
++++ b/.vite/build/early-bootstrap-916-acea3364d7c16253.js
+@@ -39914,6 +39914,9 @@
+         }
+         invalidateSignal(e) {
+           this.state.invalidate(e);
++        }
++        verifyLegacyWorkspaceRouting(token) {
++          return this.#V.verifyLegacyWorkspaceRouting(token);
+         }
+         configuration() {
+           let e = this.#V;
+@@ -198758,6 +198761,31 @@
+                       getTransportAuthenticationToken: () => ej5(i),
+                     }
+                   : {}),
++                // Only the local relay may ask the Desktop policy transport
++                // for a same-origin proof. Re-read state after the network call.
++                verifyLegacyWorkspaceRouting: async (token) => {
++                  if (e !== "local" || t.id !== "local" || a.launch.kind !== "stdio")
++                    throw Error("Legacy routing compatibility requires the local relay");
++                  const signal = u.getBackendAuthSignal();
++                  if (token !== await u.getAuthToken({ refreshToken: false }))
++                    throw Error("Authenticated workspace changed");
++                  signal.throwIfAborted();
++                  const headers = {};
++                  (0, hp.hJ)(headers, token, o);
++                  return globalThis.__codexWebVerifyLegacyWorkspaceRoute({
++                    token, signal, headers,
++                    accountUrl: (0, hp.YK)(o, "/wham/accounts/check"),
++                    fetch: (url, init) => this.options.applicationNetwork.fetch(url, init),
++                    readState: async () => {
++                      const [account, requirements, token] = await Promise.all([
++                        u.sendAppServerExtensionRequest("account/read", { refreshToken: false }),
++                        u.sendAppServerExtensionRequest("configRequirements/read", {}),
++                        u.getAuthToken({ refreshToken: false }),
++                      ]);
++                      return { account, requirements, token };
++                    },
++                  });
++                },
+                 continueWaitingForStdioInitializeTimeout: "local" === t.id,
+                 onInboxItemsChanged: () =>
+                   this.broadcastInboxChanged("archive"),
+--- a/.vite/build/early-bootstrap-868-c80a8c56aa1c07c1.js
++++ b/.vite/build/early-bootstrap-868-c80a8c56aa1c07c1.js
+@@ -51857,6 +51857,10 @@
+         for (let e of (r.signal.throwIfAborted(), Object.keys(t)))
+           "x-openai-account-routing-override" === e.toLowerCase() &&
+             delete t[e];
++        // The proof cannot authorize another service or a changed origin.
++        if (r.routing.kind === "legacy" && r.routing.codexWebVerified != null &&
++            new URL(e).origin !== r.routing.codexWebVerified.origin)
++          throw Error("Legacy workspace routing destination changed");
+         let n = e;
+         if ("workspace" === r.routing.kind) {
+           let { workspace: i } = r.routing;

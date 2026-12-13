@@ -492,10 +492,15 @@ test(
         }
       }
       await dismissDialogs(page);
+      // The welcome animation can outlive the last Skip button. Sending
+      // navigation before the main composer mounts loses the requested route.
+      await page.locator('[contenteditable="true"]:visible').first().waitFor({ timeout: 45_000 });
       await page.evaluate(
         (id) =>
           window.dispatchEvent(
             new MessageEvent("message", {
+              source: window,
+              origin: window.location.origin,
               data: { type: "navigate-to-route", path: `/local/${id}` },
             }),
           ),

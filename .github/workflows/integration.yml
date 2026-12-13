@@ -21,7 +21,7 @@ jobs:
         run: python3 scripts/update-codex-cli.py --check
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Check relay and status behavior before building the image
@@ -122,7 +122,7 @@ jobs:
       - run: docker compose --file examples/docker-compose.yml config --quiet
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm rebuild sharp better-sqlite3
@@ -146,6 +146,7 @@ jobs:
             exec runuser -u "$1" -- env "PATH=$2" "CODEX_TEST_CLI_PATH=$3" \
               CODEX_TEST_NETWORK_ISOLATED=1 CODEX_TEST_PAIRING=1 \
               "$4" --test --test-concurrency=1 \
+              test/integration/startup-retries.mjs \
               test/integration/app-server.mjs test/integration/desktop.mjs
           ' integration "$integration_user" "$PATH" "$CODEX_TEST_CLI_PATH" "$integration_node"
       - name: Test actual image in its network namespace
@@ -188,7 +189,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm rebuild sharp better-sqlite3

@@ -144,9 +144,9 @@ finite retry exhaustion, and creates/reuses a fresh named Codex-home volume.
 The built-image browser check covers issue #22 through the actual New Project
 form: open Add, cancel with the button and Escape, preserve the project name,
 navigate real container directories, and return the selected folder to the form.
-A separate page removes only the picker IPC handler from the shipped preload
+A separate page removes only the picker service override from the shipped preload
 and requires that same Add action to fail at opening the picker. This control
-guards against a regression test that passes without the upstream correction.
+guards against a regression test that passes without the Web picker.
 The Docker browser workflow repeats with three fresh CLI/Web homes and browser
 contexts. Wait for the main surface before selecting a saved conversation: an
 absent Skip button can be the blank, asynchronous transition out of onboarding,
@@ -155,7 +155,7 @@ screen. The first pass pauses the real wizard immediately before completion,
 replays that premature navigation and verifies that it produces no thread-load
 RPC. It then releases completion and opens the saved chat using the real sidebar.
 The other passes exercise ordinary startup without that pause. The pinned
-`onboarding-page` completion marker must be reviewed on Desktop upgrades.
+onboarding completion marker in `test/integration/runtime-image.mjs` must be reviewed on Desktop upgrades.
 One locator handler per page dismisses late model promotions; the explicit
 dialog helper must not click the same button, because Playwright would run the
 handler first and leave that second click waiting for an already removed target.
@@ -369,3 +369,27 @@ HTTP request lifecycle, headless native-image startup and build preparation.
 Its attempted Desktop `26.1103.32239` upgrade was reverted upstream, so the
 bundled Desktop remains `26.1007.30912`. Preserve the fork locale context and
 both diagnostic environment names when resolving the Electron shim merge.
+
+### Desktop 26.1209.22210
+
+Upstream through `d1a0a46` splits Desktop across `app.asar` and `webview.asar`.
+Extract both into the same tree using Node.js 24. Check the entry scripts, the
+primary module URL in the HTML meta element and both Rspack public paths in
+`scripts/prepare_web_assets.mjs`. A successful HTML response alone cannot
+verify a nested deployment. Open a deep link and check lazy module requests.
+
+Desktop also invokes a separate CLI helper before the normal chat handshake.
+Compare both `--print-startup-config` and `--startup-oauth` against the pinned
+CLI when upgrading. The helper uses the external server's version and policy.
+The startup helper reports connection attempts and retry deadlines. Only the
+chat relay may signal readiness or restore threads. Check both timer sites
+and the headless recovery path in `app-host-startup-retries.patch`. Run
+`node --test test/integration/startup-retries.mjs` after preparing Desktop
+to verify finite retries across the 30-second deadline and both exit actions.
+Keep the post-initialize faults and gateway challenge in that fixture. Check
+that Desktop still validates the sign-in destination before the Web handoff,
+clears it after login and never opens a second helper on policy failure.
+
+Review the numbered startup and onboarding chunks in `test/integration/desktop.mjs`
+and `test/integration/runtime-image.mjs` together. Preserve the real onboarding
+decision and the negative control for early navigation when moving the probes.

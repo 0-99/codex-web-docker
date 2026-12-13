@@ -194,18 +194,18 @@ async function verifyRuntime(t, coldStart) {
   // Give this positive profile an explicit locale. The modified-preload picker
   // control creates its own context so it starts with independent browser state.
   const context = await browser.newContext({ locale: "en-US" });
-  if (coldStart === 1) await context.route("**/onboarding-page-*.js", async (route) => {
+  if (coldStart === 1) await context.route("**/579485.015c552ac7.js", async (route) => {
     const response = await route.fetch();
     const source = await response.text();
     // Pause only the real wizard's final asynchronous transition. This gives
     // the old test's premature navigation a deterministic reproduction without
     // changing authentication, onboarding decisions, routes or CLI responses.
-    const marker = "e.get(rc)===o&&";
+    const marker = "e.get(h.zG)!==d||";
     assert.equal(source.split(marker).length, 2, "locate pinned Desktop onboarding completion");
     await route.fulfill({
       response,
       body: source.replace(marker, `
-        if (a != null && c === Z.Complete && !window.__CODEX_CI_PAUSED_ONCE__) {
+        if (a != null && p === en.bJ.Complete && !window.__CODEX_CI_PAUSED_ONCE__) {
           window.__CODEX_CI_PAUSED_ONCE__ = true;
           await new Promise(resolve => {
             const deadline = setTimeout(() => {
@@ -260,6 +260,8 @@ async function verifyRuntime(t, coldStart) {
       // Replay the old one-shot navigation in the empty transition window.
       // The real startup router must still enforce onboarding at this point.
       await page.evaluate((id) => window.dispatchEvent(new MessageEvent("message", {
+        source: window,
+        origin: window.location.origin,
         data: { type: "navigate-to-route", path: `/local/${id}` },
       })), threadId);
       await page.evaluate(() => window.__CODEX_CI_RELEASE_ONBOARDING__());

@@ -4,63 +4,91 @@ import { createRequire } from "node:module";
 import vm from "node:vm";
 import { verifyLegacyWorkspaceRoute } from "../../src/server/workspace-routing.js";
 
-const require = createRequire(import.meta.url);
 const root = "../../scratch/asar/.vite/build/";
-const bundle = readFileSync(
-  new URL(root + "src-BJv5Mk7n.js", import.meta.url),
-  "utf8",
-);
-const bootstrap = readFileSync(
-  new URL(root + "bootstrap-CooIJpZm.js", import.meta.url),
-  "utf8",
-);
-const schemas = require(root + "zod-ClKgiFhi.js");
-const versions = require(root + "src-CP7XXlpZ.js");
+function desktopFile(name) {
+  return readFileSync(new URL(root + name, import.meta.url), "utf8");
+}
+const bundle = desktopFile("app-server-host.js");
+const bootstrap = desktopFile("early-bootstrap-868-c80a8c56aa1c07c1.js");
+const main = desktopFile("early-bootstrap-916-acea3364d7c16253.js");
 function between(source, start, end) {
   const from = source.indexOf(start);
   const to = source.indexOf(end, from);
   assert.ok(from >= 0 && to > from, `locate pinned Desktop ${start}`);
   return source.slice(from, to);
 }
+
+// Load the pinned host's actual schema and version modules without starting
+// the utility process. The entrypoint marker deliberately fails on a repack.
+const entry = "var o = s((s.s = 69397));";
+assert.ok(bundle.includes(entry));
+const host = { exports: {} };
+vm.runInNewContext(bundle.replace(entry, "var o = s;"), {
+  module: host,
+  require: createRequire(import.meta.url),
+  Buffer,
+  URL,
+  process,
+  TextEncoder,
+  TextDecoder,
+  AbortController,
+  DOMException,
+  setTimeout,
+  clearTimeout,
+});
+const schemas = host.exports(10931);
+const versions = host.exports(38600);
 function desktopContext(env) {
   return vm.createContext({
     process: { env },
-    t: schemas,
-    n: versions,
+    e1: schemas,
+    ui: versions,
     Buffer,
     URL,
     AbortController,
     DOMException,
-    U: () => {
-      let resolve;
-      const promise = new Promise((r) => {
-        resolve = r;
-      });
-      return { promise, resolve };
-    },
-    ue: async (promise, signal) => {
-      const value = await promise;
-      signal.throwIfAborted();
-      return value;
+    td: { u: () => Promise.withResolvers() },
+    tf: { y: (error) => error?.name === "AbortError" },
+    tc: {
+      _: async (promise, signal) => {
+        const value = await promise;
+        signal.throwIfAborted();
+        return value;
+      },
     },
   });
 }
-const context = desktopContext({});
-vm.runInContext(between(bundle, "var Hn =", "function Jn("), context);
+const routingSource = between(
+  bundle,
+  "let ua = e1.Ikc({ exp:",
+  "function uy(e) {",
+);
 export const optInEnv = { CODEX_WEB_ALLOW_VERIFIED_LEGACY_ROUTING: "1" };
 export const routeUrl = vm.runInNewContext(
-  "(" + between(bootstrap, "function rn(e, t, n)", "function an(") + ")",
+  "(" +
+    between(
+      bootstrap,
+      "function c(e, t, r) {\n        for (let e of (r.signal",
+      "function d(e, t)",
+    ) +
+    ")",
   { URL },
 );
-export const initializeRequest = vm.runInNewContext(
-  "(" + between(bundle, "function CL(e, t)", "function wL(") + ")",
-  {
-    SL: "__codex_initialize__",
-    bL: "form",
-    n: { vn: "ci", yn: () => ({}), bn: [] },
-  },
+const initialize = between(
+  bundle,
+  "((n = this.options),\n                  (i = (0, ta.Pp)",
+  ",\n                ));",
 );
-
+export function initializeRequest(options) {
+  return vm.runInNewContext(initialize, {
+    options,
+    ta: { Pp: () => undefined },
+    u2: "__codex_initialize__",
+    uX: { JX: "ci", ES: () => ({}) },
+    u1: { ts: "form" },
+    u0: { gC: [] },
+  });
+}
 export function token(account = "ci-account", user = "ci-user", extra = {}) {
   const payload = {
     exp: Math.floor(Date.now() / 1000) + 86400,
@@ -127,62 +155,66 @@ export function fixture(overrides = {}, env = optInEnv) {
   return { state, client, requests, routing: routingClient(client, env) };
 }
 export function routingClient(client, env = {}) {
-  // Each simulated host owns its environment, just like a separate backend
-  // process. Tests must not enable compatibility by mutating global process.env.
   const local = desktopContext(env);
-  vm.runInContext(between(bundle, "var Hn =", "function Jn("), local);
-  const Routing = vm.runInContext(
-    "let " + between(bundle, "TI = t.O({", "function AI(") + "; kI",
-    local,
-  );
+  const Routing = vm.runInContext(routingSource + "\n u_", local);
   return new Routing(client, () => {});
 }
 
-// Execute the actual main-bundle option and bootstrap builders, not a parallel
-// test implementation of the wiring between discovery and the fork verifier.
+// Exercise both sides of the Desktop-to-utility RPC boundary, including the
+// actual header builder. Only the transport and external services are fixtures.
 export function wireVerifier(
   client,
   fetch,
   host = "local",
   transport = "stdio",
 ) {
-  const boot = vm.createContext({
-    process: { env: {} },
-    URL,
-    r: versions,
-    i: { ii: vm.runInContext("Kn", context) },
-    Xt: () => "codex-web-routing-test",
-    Zt: () => "test",
-  });
-  vm.runInContext(
-    between(bootstrap, "function $t(e)", "async function tn("),
-    boot,
-  );
-  vm.runInContext(between(bootstrap, "function on(e, t,", "var fn ="), boot);
-  const builders = vm.runInContext("({ dt: en, it: on })", boot);
-  const main = readFileSync(
-    new URL(root + "main-CqEoQDOU.js", import.meta.url),
-    "utf8",
+  const context = desktopContext({});
+  const claims = vm.runInContext(routingSource + "\n uc", context);
+  const hp = vm.runInNewContext(
+    between(
+      bootstrap,
+      "function u(e, t) {\n        let r;\n        return (0, i.Xzz)",
+      "      r.d(\n",
+    ) + "\n({ YK: u, hJ: p })",
+    {
+      process: { env: {} },
+      URL,
+      i: { Xzz: (base, path) => base + path },
+      a: { MR: claims },
+      s: { J: () => "codex-web-routing-test" },
+      o: { y: () => "test" },
+    },
   );
   const source = between(
     main,
-    "          verifyLegacyWorkspaceRouting:",
-    "          buildFlavor: this.options.buildFlavor,",
+    "verifyLegacyWorkspaceRouting: async (token)",
+    "continueWaitingForStdioInitializeTimeout:",
   );
-  const factory = vm.runInNewContext(
-    "(function () { return ({" + source + "}).verifyLegacyWorkspaceRouting; })",
+  const verify = vm.runInNewContext(
+    "({" + source + "}).verifyLegacyWorkspaceRouting",
     {
       e: host,
-      l: { h: "local" },
-      d: { kind: transport },
-      g: builders,
-      s: {
+      t: { id: host },
+      a: { launch: { kind: transport } },
+      hp,
+      o: {
         desktopOriginator: "codex_desktop",
         prodApiBaseUrl: new URL("/backend-api", accountUrl).href,
       },
-      m: client,
+      u: {
+        ...client,
+        getBackendAuthSignal: () => new AbortController().signal,
+      },
+      options: { applicationNetwork: { fetch } },
       __codexWebVerifyLegacyWorkspaceRoute: verifyLegacyWorkspaceRoute,
     },
   );
-  return factory.call({ options: { applicationNetwork: { fetch } } });
+  const bridge = between(
+    bundle,
+    "verifyLegacyWorkspaceRouting: ({ token })",
+    "readLegacyWslCwds: n.",
+  );
+  return vm.runInNewContext("({" + bridge + "}).verifyLegacyWorkspaceRouting", {
+    i: { verifyLegacyWorkspaceRouting: verify },
+  });
 }

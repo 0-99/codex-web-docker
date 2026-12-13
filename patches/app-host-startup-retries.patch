@@ -1,0 +1,123 @@
+--- a/.vite/build/early-bootstrap-687-1d5870d85be30950.js
++++ b/.vite/build/early-bootstrap-687-1d5870d85be30950.js
+@@ -10765,13 +10765,16 @@
+       }
+       async function P(e, t = {}) {
+         let r,
+-          n = performance.now() + (t.timeoutMs ?? 3e4);
++          // The Web proxy bounds each connection and policy RPC. A deadline
++          // across all attempts would restart its retry schedule from zero.
++          managed = globalThis.__codexWebStartup?.managed === true,
++          n = managed ? Infinity : performance.now() + (t.timeoutMs ?? 3e4);
+         if (!t.signOut && !e.legacy) {
+           let t = e.session ?? e.openOAuth(),
+             r = null == e.session;
+           delete e.session;
+           let i = !1,
+-            o = setTimeout(
++            o = managed ? undefined : setTimeout(
+               () => {
+                 ((i = !0), t.close());
+               },
+@@ -10788,10 +10791,13 @@
+               0,
+             );
+           } catch (o) {
++            // Both Web helpers use the same RPC endpoint. A fallback after
++            // transport failure would reset the budget and could repeat login.
++            if (managed && t.signal.aborted) throw o;
+             if (i || performance.now() >= n) throw new k("timeout");
+             let s = O.safeParse(o instanceof Error ? o.cause : null);
+             if (
+-              r &&
++              !managed && r &&
+               (s.data?.code === -32601 || (!s.success && t.signal.aborted))
+             )
+               e.legacy = s.data?.code === -32601;
+@@ -10828,7 +10834,7 @@
+                 let e = await new Promise((e, n) => {
+                   let i = "",
+                     o = "";
+-                  ((r = setTimeout(() => n(new m("timeout")), t)),
++                  ((r = managed ? undefined : setTimeout(() => n(new m("timeout")), t)),
+                     u.once("error", (e) => n(new m("process", e))),
+                     u.once("close", (t) =>
+                       e({ stdout: i, stderr: o, code: t }),
+--- a/.vite/build/early-bootstrap-709-8caf33af4cffcf24.js
++++ b/.vite/build/early-bootstrap-709-8caf33af4cffcf24.js
+@@ -322,7 +322,11 @@
+                             throw Error(
+                               "Invalid configuration server sign-in URL",
+                             );
+-                          await r.shell.openExternal(t.href);
++                          // Keep Desktop's URL validation. The Web backend has
++                          // no system browser, so offer this URL in the tab.
++                          if (globalThis.__codexWebStartup)
++                            globalThis.__codexWebStartup.signIn(t.href);
++                          else await r.shell.openExternal(t.href);
+                         })(s.data.authUrl).catch(t.reject));
+                     });
+                   try {
+@@ -348,7 +352,10 @@
+               );
+             } catch {
+               (s(), (t = void 0), (n = "retry"));
++              // The headless dialog always selects Retry. Never replay login.
++              if (globalThis.__codexWebStartup) return "quit";
+             } finally {
++              globalThis.__codexWebStartup?.signIn();
+               clearTimeout(o);
+             }
+           }
+@@ -456,7 +463,23 @@
+             if (((u = "node-permissions"), !(0, v.V)(m))) return !1;
+             return ((P = m), !0);
+           } catch (m) {
+-            if (
++            // The proxy owns its retry schedule. Keep Desktop's bounded
++            // transport retries for native CLI calls, but never let a headless
++            // dialog restart the budget, repeat login or sign the user out.
++            const web = globalThis.__codexWebStartup;
++            if (web) {
++              if (!web.exhausted && !web.loginAttempted && null != g &&
++                  m instanceof s.kK && "config-server-login" === m.reason) {
++                web.loginAttempted = true;
++                if ("retry" === (await g.then(k))) {
++                  f = null;
++                  p = 0;
++                  continue;
++                }
++              }
++              // A second challenge retains the OAuth helper in the transport.
++              if (web.loginAttempted && g) (await g).session?.close();
++            } else if (
+               null != g &&
+               m instanceof s.kK &&
+               "config-server-login" === m.reason
+@@ -465,13 +488,14 @@
+               ((e = !1), (f = null), (p = 0));
+               continue;
+             }
+-            if (!d && (0, c.R)(m)) {
++            if (!web && !d && (0, c.R)(m)) {
+               ((e = !0), (p = 0), (f = null));
+               continue;
+             }
+             let t = m instanceof s.kK ? m.reason : u,
+               n = 1e3 * 2 ** (p - 1),
+               o =
++                !web?.managed && !web?.loginAttempted &&
+                 "policy-read" === u &&
+                 null != f &&
+                 !e &&
+@@ -488,6 +512,10 @@
+             ) {
+               await new Promise((e) => setTimeout(e, n));
+               continue;
++            }
++            if (web) {
++              web.fail();
++              return !1;
+             }
+             let { showStartupRecoveryDialog: i } = await a
+                 .e(113)
