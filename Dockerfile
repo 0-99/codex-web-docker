@@ -4,7 +4,7 @@
 # Build them once on the native GitHub runner instead of repeating this work
 # under QEMU for every target architecture.
 # Dependabot reads literal tags in FROM. It updates the three Alpine stages together.
-FROM --platform=$BUILDPLATFORM alpine:3.22.8 AS builder
+FROM --platform=$BUILDPLATFORM alpine:3.23.8 AS builder
 
 ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
 
@@ -40,9 +40,9 @@ RUN --mount=type=secret,id=proxy_ca \
     && rm -rf scratch/asar/node_modules \
     && npm cache clean --force
 
-# Alpine provides Node.js 22 for every target platform, including ppc64le.
+# Alpine provides Node.js 24 for every target platform, including ppc64le.
 # Compile the only native runtime dependency separately for each target.
-FROM alpine:3.22.8 AS production-dependencies
+FROM alpine:3.23.8 AS production-dependencies
 
 WORKDIR /opt/codex-web
 COPY package.json package-lock.json ./
@@ -66,7 +66,7 @@ RUN --mount=type=secret,id=proxy_ca \
     && npm_config_build_from_source=true npm_config_nodedir=/usr npm rebuild better-sqlite3 \
     && npm cache clean --force
 
-FROM alpine:3.22.8 AS runtime
+FROM alpine:3.23.8 AS runtime
 
 RUN --mount=type=secret,id=proxy_ca \
     if [ -s /run/secrets/proxy_ca ]; then export SSL_CERT_FILE=/run/secrets/proxy_ca; fi; \
