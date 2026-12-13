@@ -501,41 +501,48 @@ test("uses an increasing delay for long-term reconnect attempts", async (t) => {
   );
 });
 
-test("can terminate its parent after reconnect attempts are exhausted", async (t) => {
-  const port = await unusedPort();
-  const wrapper = spawn(
-    process.execPath,
-    [
-      "-e",
-      `
+for (const mode of [[], ["--startup-oauth"]]) {
+  test(
+    `${mode[0] ?? "chat relay"} can terminate its parent after reconnect attempts are exhausted`,
+    { timeout: 5000 },
+    async (t) => {
+      const port = await unusedPort();
+      const wrapper = spawn(
+        process.execPath,
+        [
+          "-e",
+          `
         const { spawn } = require("node:child_process");
-        spawn(process.execPath, [process.argv[1], "app-server"], {
+        spawn(process.execPath, [process.argv[1], "app-server", ...process.argv.slice(2)], {
           env: process.env,
           stdio: ["pipe", "ignore", "ignore"],
         });
         setInterval(() => {}, 1_000);
       `,
-      proxyPath,
-    ],
-    {
-      env: {
-        ...process.env,
-        CODEX_APP_SERVER_URL: `ws://127.0.0.1:${port}`,
-        CODEX_APP_SERVER_HANDSHAKE_TIMEOUT_MS: "100",
-        CODEX_APP_SERVER_RECONNECT_ATTEMPTS: "0",
-        CODEX_APP_SERVER_RECONNECT_DELAY_MS: "10",
-        CODEX_APP_SERVER_RECONNECT_BACKOFF_ATTEMPTS: "0",
-        CODEX_APP_SERVER_RECONNECT_FAILURE_ACTION: "terminate-parent",
-      },
-      stdio: "ignore",
+          proxyPath,
+          ...mode,
+        ],
+        {
+          env: {
+            ...process.env,
+            CODEX_APP_SERVER_URL: `ws://127.0.0.1:${port}`,
+            CODEX_APP_SERVER_HANDSHAKE_TIMEOUT_MS: "100",
+            CODEX_APP_SERVER_RECONNECT_ATTEMPTS: "0",
+            CODEX_APP_SERVER_RECONNECT_DELAY_MS: "10",
+            CODEX_APP_SERVER_RECONNECT_BACKOFF_ATTEMPTS: "0",
+            CODEX_APP_SERVER_RECONNECT_FAILURE_ACTION: "terminate-parent",
+          },
+          stdio: "ignore",
+        },
+      );
+      t.after(() => wrapper.kill());
+
+      const [exitCode, signal] = await once(wrapper, "exit");
+      assert.equal(exitCode, null);
+      assert.equal(signal, "SIGTERM");
     },
   );
-  t.after(() => wrapper.kill());
-
-  const [exitCode, signal] = await once(wrapper, "exit");
-  assert.equal(exitCode, null);
-  assert.equal(signal, "SIGTERM");
-});
+}
 
 test(
   "unlimited startup retries continue beyond the legacy attempt count",
@@ -567,46 +574,119 @@ test(
 );
 
 for (const mode of ["--startup-oauth", "--print-startup-config"]) {
-  test(`${mode} reads the external policy before the chat connection`, { timeout: 5000 }, async (t) => {
-    const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
-    const methods = [];
-    const policy = { requirements: { enforceResidency: "us" } };
-    const info = { name: "codex_desktop", version: "26.test" };
-    server.on("connection", (socket) => socket.on("message", (raw) => {
-      const { id, method, params } = JSON.parse(String(raw));
-      methods.push(method);
-      if (method === "initialize") {
-        assert.deepEqual(params.clientInfo, info);
-        socket.send(JSON.stringify({ id, result: { userAgent: "codex_desktop/0.175.0 (Linux)" } }));
-      } else if (method === "configRequirements/read") {
-        socket.send(JSON.stringify({ id, result: policy }));
+  test(
+    `${mode} reads the external policy before the chat connection`,
+    { timeout: 5000 },
+    async (t) => {
+      const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+      const methods = [];
+      const policy = { requirements: { enforceResidency: "us" } };
+      const info = { name: "codex_desktop", version: "26.test" };
+      server.on("connection", (socket) =>
+        socket.on("message", (raw) => {
+          const { id, method, params } = JSON.parse(String(raw));
+          methods.push(method);
+          if (method === "initialize") {
+            assert.deepEqual(params.clientInfo, info);
+            socket.send(
+              JSON.stringify({
+                id,
+                result: { userAgent: "codex_desktop/0.175.0 (Linux)" },
+              }),
+            );
+          } else if (method === "configRequirements/read") {
+            socket.send(JSON.stringify({ id, result: policy }));
+          }
+        }),
+      );
+      await once(server, "listening");
+      const child = spawn(
+        process.execPath,
+        [
+          proxyPath,
+          "-c",
+          "example=true",
+          "app-server",
+          mode,
+          "--startup-client-info",
+          JSON.stringify(info),
+        ],
+        {
+          env: {
+            ...process.env,
+            CODEX_APP_SERVER_URL: `ws://127.0.0.1:${server.address().port}`,
+          },
+        },
+      );
+      t.after(() => {
+        child.kill();
+        for (const socket of server.clients) socket.terminate();
+        server.close();
+      });
+      const lines = readline.createInterface({ input: child.stdout });
+      const response = once(lines, "line");
+      const exit = once(child, "exit");
+      if (mode === "--startup-oauth") {
+        child.stdin.end('{"id":42,"method":"configRequirements/read"}\n');
+      } else {
+        child.stdin.end();
       }
-    }));
-    await once(server, "listening");
-    const child = spawn(process.execPath, [
-      proxyPath, "-c", "example=true", "app-server", mode,
-      "--startup-client-info", JSON.stringify(info),
-    ], { env: { ...process.env, CODEX_APP_SERVER_URL: `ws://127.0.0.1:${server.address().port}` } });
-    t.after(() => {
-      child.kill();
-      for (const socket of server.clients) socket.terminate();
-      server.close();
-    });
-    const lines = readline.createInterface({ input: child.stdout });
-    const response = once(lines, "line");
-    const exit = once(child, "exit");
-    if (mode === "--startup-oauth") {
+      const actual = JSON.parse((await response)[0]);
+      const appServerVersion = "0.175.0";
+      assert.deepEqual(
+        actual,
+        mode === "--startup-oauth"
+          ? { id: 42, result: { ...policy, appServerVersion } }
+          : { appServerVersion, configRequirements: policy },
+      );
+      assert.deepEqual(methods, [
+        "initialize",
+        "initialized",
+        "configRequirements/read",
+      ]);
+      assert.equal((await exit)[0], 0);
+    },
+  );
+}
+
+for (const fault of ["stalled initialize", "missing requirements"]) {
+  test(
+    `startup rejects ${fault} without emitting an empty policy`,
+    { timeout: 5000 },
+    async (t) => {
+      const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+      server.on("connection", (socket) =>
+        socket.on("message", (raw) => {
+          const { id, method } = JSON.parse(String(raw));
+          if (fault === "stalled initialize" || id == null) return;
+          const result =
+            method === "initialize" ? { userAgent: "codex_desktop/1.0" } : {};
+          socket.send(JSON.stringify({ id, result }));
+        }),
+      );
+      await once(server, "listening");
+      const child = spawn(
+        process.execPath,
+        [proxyPath, "app-server", "--startup-oauth"],
+        {
+          env: {
+            ...process.env,
+            CODEX_APP_SERVER_URL: `ws://127.0.0.1:${server.address().port}`,
+            CODEX_APP_SERVER_HANDSHAKE_TIMEOUT_MS: "500",
+            CODEX_APP_SERVER_RETRY_MAX_ATTEMPTS: "1",
+            CODEX_APP_SERVER_RETRY_DELAYS_MS: "10",
+          },
+        },
+      );
+      t.after(() => {
+        child.kill();
+        for (const socket of server.clients) socket.terminate();
+        server.close();
+      });
+      const output = capture(child.stdout);
       child.stdin.write('{"id":42,"method":"configRequirements/read"}\n');
-    } else {
-      child.stdin.end();
-    }
-    const actual = JSON.parse((await response)[0]);
-    const appServerVersion = "0.175.0";
-    assert.deepEqual(actual, mode === "--startup-oauth"
-      ? { id: 42, result: { ...policy, appServerVersion } }
-      : { appServerVersion, configRequirements: policy });
-    assert.deepEqual(methods, ["initialize", "initialized", "configRequirements/read"]);
-    child.stdin.end();
-    assert.equal((await exit)[0], 0);
-  });
+      assert.equal((await once(child, "close"))[0], 1);
+      assert.equal(output.output(), "");
+    },
+  );
 }

@@ -2,7 +2,8 @@
 @media (max-width: 768px) {
   html,
   body,
-  #root {
+  #root,
+  [data-codex-viewport] {
     height: var(--codex-web-viewport-height, 100dvh) !important;
     min-height: 0 !important;
   }
@@ -13,11 +14,10 @@
     box-sizing: border-box;
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
-  /* Desktop shells use either the older viewport class or the newer app-shell
-     root with an inline 100svh height. Both must follow the visible viewport,
-     including the Electron zoom factor. Avoid the generated layout class. */
+  /* Desktop can nest its frame inside a separate 100svh viewport. Resize
+     both layers, applying the Electron zoom factor only to the frame. */
   .zoom-adjusted-viewport,
-  #root > [style*="--app-shell-navigation-rail-width"] {
+  [data-app-shell-frame] {
     height: calc(
       var(--codex-web-viewport-height, 100dvh) / var(--codex-window-zoom, 1)
     ) !important;

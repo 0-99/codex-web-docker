@@ -155,7 +155,7 @@ screen. The first pass pauses the real wizard immediately before completion,
 replays that premature navigation and verifies that it produces no thread-load
 RPC. It then releases completion and opens the saved chat using the real sidebar.
 The other passes exercise ordinary startup without that pause. The pinned
-`onboarding-page` completion marker must be reviewed on Desktop upgrades.
+onboarding completion marker in `test/integration/runtime-image.mjs` must be reviewed on Desktop upgrades.
 One locator handler per page dismisses late model promotions; the explicit
 dialog helper must not click the same button, because Playwright would run the
 handler first and leave that second click waiting for an already removed target.
@@ -369,3 +369,21 @@ HTTP request lifecycle, headless native-image startup and build preparation.
 Its attempted Desktop `26.1103.32239` upgrade was reverted upstream, so the
 bundled Desktop remains `26.1007.30912`. Preserve the fork locale context and
 both diagnostic environment names when resolving the Electron shim merge.
+
+### Desktop 26.1209.22210
+
+Upstream through `d1a0a46` splits Desktop across `app.asar` and `webview.asar`.
+Extract both into the same tree using Node.js 24. Check the entry scripts, the
+primary module URL in the HTML meta element and both Rspack public paths in
+`scripts/prepare_web_assets.mjs`. A successful HTML response alone cannot
+verify a nested deployment. Open a deep link and check lazy module requests.
+
+Desktop also invokes a separate CLI helper before the normal chat handshake.
+Compare both `--print-startup-config` and `--startup-oauth` against the pinned
+CLI when upgrading. The helper uses the external server's version and policy.
+Its short-lived connection must never trigger chat recovery or update the
+browser's connection status.
+
+Review the numbered startup and onboarding chunks in `test/integration/desktop.mjs`
+and `test/integration/runtime-image.mjs` together. Preserve the real onboarding
+decision and the negative control for early navigation when moving the probes.

@@ -73,6 +73,8 @@ extracted Desktop application. Do not fold these modules into Desktop bundles.
 | Location | Responsibility |
 | --- | --- |
 | `docker/codex-app-server-proxy.mjs` | JSONL/WebSocket bridge, connection generations, outstanding requests and thread recovery |
+| `docker/startup-rpc.mjs` | Separate Desktop startup policy and gateway OAuth exchange with the configured server |
+| `scripts/prepare_web_assets.mjs` | Resolve Desktop modules and lazy assets below the configured base path |
 | `docker/retry-policy.mjs` | New retry schedule and deprecated environment compatibility |
 | `docker/proxy-status.mjs` | Private status reporting; stdout stays exclusively app-server RPC |
 | `src/server/web-runtime.ts` | Status aggregation, JSON/SSE endpoints and injection of fork-owned browser assets |
@@ -82,14 +84,14 @@ extracted Desktop application. Do not fold these modules into Desktop bundles.
 `main.ts` installs the extension and wraps IPC dispatch with a browser-language
 context. The Electron shim reads that context without overwriting settings;
 Desktop still resolves `localeOverride`. No new webview patch is needed for
-status or mobile layout. Desktop `26.1007.30912` still keeps local stdio
+status or mobile layout. Desktop `26.1209.22210` still keeps local stdio
 initialization pending, so the former fork timeout patch has been removed.
 Most extracted-code patches track upstream. The fork also patches the profile
 Help submenu to show its build revision and guards the Desktop tool override
 factories for an external app-server. Those guards leave authentication,
 workspace settings and other startup overrides intact.
 
-Each proxy reports states over an authenticated loopback TCP connection created
+Each chat proxy reports states over an authenticated loopback TCP connection created
 by the backend. Its ephemeral port and random token are inherited through
 `CODEX_WEB_STATUS_ADDRESS`, never included in the public status snapshot.
 Status clients receive only phases, counts and timing, not RPC payloads or

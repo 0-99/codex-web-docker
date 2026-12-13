@@ -112,7 +112,7 @@ manual live tests. No production configuration is changed automatically.
 For example, `CODEX_APP_SERVER_RETRY_DELAYS_MS=5000,15000` and
 `CODEX_APP_SERVER_RETRY_MAX_ATTEMPTS=8` make one initial attempt and at most eight
 retries, waiting 5 seconds before the first retry and 15 seconds thereafter.
-The proxy still enforces a timeout on each attempt. Desktop `26.1007.30912`
+The proxy still enforces a timeout on each attempt. Desktop `26.1209.22210`
 keeps local stdio initialization pending after its diagnostic timeout, so no
 fork timeout patch is needed. Other transports retain upstream behavior.
 Upstream also reloads browser tabs after a lost browser-to-backend IPC
@@ -166,12 +166,13 @@ browser language.
 
 ## Upgrading the web image
 
-The bundled Desktop is `26.1007.30912`. Updating this image replaces the web
+The bundled Desktop is `26.1209.22210`. Updating this image replaces the web
 interface and bridge; it does not update the independently managed app-server.
-The upstream Nix package now pins CLI `0.162.0-alpha.17.2`, but that alpha CLI
-is not included in the Docker image and is not an automatic upgrade requirement
-for an existing deployment. Check the actual app-server version in the test
-stack before deciding whether a separate CLI upgrade is needed.
+The Web image uses the external CLI for startup policy and authentication as
+well as chats. The proxy opens a separate connection for Desktop's startup
+helper. It reads the server version and configuration requirements from the
+same endpoint as the chat relay. Check the companion CLI version against
+`dependency-pins.json` before upgrading.
 
 Keep the current endpoint, base path, networks and persistent volumes. Back up
 web-side state before testing the newer Desktop, and retain the previous image

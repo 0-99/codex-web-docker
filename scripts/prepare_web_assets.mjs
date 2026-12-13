@@ -15,15 +15,19 @@ for (const name of readdirSync(join(root, "assets"))) {
   if (!/^\d+\.[\da-f]+\.js$/.test(name)) continue;
   const file = join(root, "assets", name);
   const source = readFileSync(file, "utf8");
+  // DEV builds format all modules first. Match both builds and count the
+  // public paths separately so a surviving dotnet import cannot mask a miss.
   const updated = source
     .replace(
-      /\.p="\/"(?=,\w+\.j="\d+")/g,
-      '.p=new URL("../",import.meta.url).pathname',
+      /\.p\s*=\s*"\/"(?=\)?\s*,\s*\(?\w+\.j\s*=\s*"\d+")/g,
+      () => {
+        runtimes++;
+        return '.p=new URL("../",import.meta.url).pathname';
+      },
     )
     .replaceAll('import("/assets/dotnet.js")', 'import("./dotnet.js")');
-  if (updated !== source) {
-    writeFileSync(file, updated);
-    runtimes++;
-  }
+  if (updated !== source) writeFileSync(file, updated);
 }
-if (!runtimes) throw new Error("Desktop asset loader changed");
+if (runtimes !== 2) {
+  throw new Error(`Expected two Desktop asset loaders, found ${runtimes}`);
+}

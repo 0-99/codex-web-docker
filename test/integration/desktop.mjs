@@ -234,6 +234,9 @@ for (let startupRun = 1; startupRun <= 5; startupRun++)
             );
           }
         }
+        // The welcome animation can outlive the last Skip button. Sending
+        // navigation before the main composer mounts loses the requested route.
+        await page.locator('[contenteditable="true"]:visible').first().waitFor({ timeout: 45_000 });
         await page.evaluate(
           (id) =>
             window.dispatchEvent(
@@ -287,7 +290,18 @@ for (let startupRun = 1; startupRun <= 5; startupRun++)
         await until(async () => {
           const b = await composer.boundingBox();
           return b && b.y >= 0 && b.y + b.height <= 401;
-        }, "composer follows the visual viewport");
+        }, "composer follows the visual viewport").catch(async (error) => {
+          // Capture only dimensions and layout identifiers, never chat data.
+          const layout = await composer.evaluate((element) => {
+            const boxes = [];
+            for (let node = element; node; node = node.parentElement) {
+              const { y, height } = node.getBoundingClientRect();
+              boxes.push([node.tagName, node.className?.toString().slice(0, 60), y, height]);
+            }
+            return boxes;
+          });
+          throw new Error(`${error.message}: ${JSON.stringify(layout)}`, { cause: error });
+        });
         await page.evaluate(() => {
           delete window.visualViewport.height;
           window.visualViewport.dispatchEvent(new Event("resize"));

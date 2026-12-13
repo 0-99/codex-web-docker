@@ -7,7 +7,7 @@ import { appendFileSync } from "node:fs";
 import { WebSocket } from "ws";
 import { randomUUID } from "node:crypto";
 import { integerSetting, retryPolicy } from "./retry-policy.mjs";
-import { startupRpc } from "./startup-rpc.mjs";
+import { startupRpc, StartupConnectionError } from "./startup-rpc.mjs";
 import { createStatusReporter } from "./proxy-status.mjs";
 
 function fail(message, exitCode = 64) {
@@ -72,16 +72,6 @@ function appServerConnection() {
 
 const args = parseInvocation(process.argv.slice(2));
 const connection = appServerConnection();
-if (args.includes("--startup-oauth") || args.includes("--print-startup-config")) {
-  try {
-    await startupRpc(connection, args);
-  } catch {
-    fail("could not read startup requirements from the configured app-server", 1);
-  }
-  // Drain the one-shot response before exiting without starting the chat relay.
-  await new Promise((resolve) => process.stdout.write("", resolve));
-  process.exit(0);
-}
 let policy, maxPayload, handshakeTimeout, resumeTimeout, rpcSlowMs;
 try {
   policy = retryPolicy(process.env, (message) => log(message));
@@ -102,6 +92,39 @@ const failureAction = configuredChoice(
   "exit",
   ["exit", "terminate-parent"],
 );
+function handleRetryExhaustion() {
+  if (failureAction !== "terminate-parent") return;
+  log(`terminating parent process ${process.ppid}`);
+  try {
+    process.kill(process.ppid, "SIGTERM");
+  } catch (error) {
+    log(`failed to terminate parent process: ${error.message}`);
+  }
+}
+
+if (args.includes("--startup-oauth") || args.includes("--print-startup-config")) {
+  // Desktop needs policy before it starts the regular chat relay. Apply the
+  // same finite retry budget here, but never replay login or logout requests.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await startupRpc(connection, args, handshakeTimeout);
+      break;
+    } catch (error) {
+      if (!(error instanceof StartupConnectionError)) {
+        fail("could not read startup requirements from the configured app-server", 1);
+      }
+      const next = policy.next(attempt);
+      if (!next) {
+        handleRetryExhaustion();
+        fail(`giving up ${policy.exhausted}`, 1);
+      }
+      await new Promise((resolve) => setTimeout(resolve, next.delay));
+    }
+  }
+  // Drain the one-shot response before exiting without starting the chat relay.
+  await new Promise((resolve) => process.stdout.write("", resolve));
+  process.exit(0);
+}
 const status = createStatusReporter();
 const pendingMessages = [];
 const inFlight = new Map();
@@ -281,14 +304,7 @@ function scheduleReconnect(error) {
     log(`giving up ${policy.exhausted}`);
     for (const { parsed } of pendingMessages.splice(0))
       errorResponse(parsed, "App-server reconnect attempts exhausted.");
-    if (failureAction === "terminate-parent") {
-      log(`terminating parent process ${process.ppid}`);
-      try {
-        process.kill(process.ppid, "SIGTERM");
-      } catch (error) {
-        log(`failed to terminate parent process: ${error.message}`);
-      }
-    }
+    handleRetryExhaustion();
     stop(1);
     return;
   }

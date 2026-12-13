@@ -1,17 +1,20 @@
 import readline from "node:readline";
 import { WebSocket } from "ws";
 
+// Only transport failures before the first Desktop request is forwarded are retryable.
+export class StartupConnectionError extends Error {}
+
 // Desktop's startup helper speaks a small JSONL protocol without initialize.
 // The external server speaks regular RPC. Keep this short-lived connection
 // independent of the chat relay, its reconnect state and its status reporter.
-export async function startupRpc(connection, args) {
+export async function startupRpc(connection, args, handshakeTimeout) {
   const print = args.includes("--print-startup-config");
   const info = args.indexOf("--startup-client-info");
   const clientInfo =
     info < 0 ? { name: "codex_web", version: "1" } : JSON.parse(args[info + 1]);
   const socket = new WebSocket(connection.url, {
     ...connection.options,
-    handshakeTimeout: 10000,
+    handshakeTimeout,
     perMessageDeflate: false,
   });
   const pending = new Map();
@@ -24,9 +27,22 @@ export async function startupRpc(connection, args) {
     process.stdout.write(JSON.stringify(message) + "\n");
   }
   function call(method, params) {
+    if (socket.readyState !== WebSocket.OPEN)
+      throw new Error("Startup connection closed");
     return new Promise((resolve, reject) => {
       const id = ++nextId;
-      pending.set(id, { resolve, reject });
+      // Bound the initial exchange just like the normal relay. Interactive
+      // OAuth requests can wait for the user and have a separate cancellation.
+      const timer =
+        method === "initialize" || method === "configRequirements/read"
+          ? setTimeout(() => socket.terminate(), handshakeTimeout)
+          : undefined;
+      pending.set(id, {
+        resolve,
+        reject,
+        timer,
+        errorType: method === "initialize" ? StartupConnectionError : Error,
+      });
       send({ id, method, params });
     });
   }
@@ -38,7 +54,7 @@ export async function startupRpc(connection, args) {
       socket.terminate();
       return;
     }
-    if (packet?.method) {
+    if (typeof packet?.method === "string") {
       // Only startup OAuth notifications belong on this helper's stdout.
       if (
         !print &&
@@ -50,12 +66,16 @@ export async function startupRpc(connection, args) {
     }
     const request = pending.get(packet?.id);
     if (!request) return;
+    clearTimeout(request.timer);
     pending.delete(packet.id);
     request.resolve(packet);
   });
   socket.on("close", () => {
-    for (const request of pending.values())
-      request.reject(new Error("Startup connection closed"));
+    for (const request of pending.values()) {
+      clearTimeout(request.timer);
+      request.reject(new request.errorType("Startup connection closed"));
+    }
+    pending.clear();
     input?.close();
     process.stdin.pause();
   });
@@ -64,7 +84,7 @@ export async function startupRpc(connection, args) {
     await new Promise((resolve, reject) => {
       socket.once("open", resolve);
       socket.once("close", () =>
-        reject(new Error("Startup connection failed")),
+        reject(new StartupConnectionError("Startup connection failed")),
       );
     });
     const init = await call("initialize", {
@@ -124,10 +144,23 @@ export async function startupRpc(connection, args) {
         });
       }
     }
-    // A cancellation must be able to overtake a pending login.
+    // A caller can close stdin immediately after requesting the policy.
+    // Drain its response before tearing down the transport.
+    const active = new Set();
+    let failure;
     for await (const line of input) {
-      if (line) respond(JSON.parse(line)).catch(() => socket.terminate());
+      if (!line) continue;
+      // A cancellation must be able to overtake a pending login.
+      const task = respond(JSON.parse(line))
+        .catch((error) => {
+          failure = error;
+          socket.terminate();
+        })
+        .finally(() => active.delete(task));
+      active.add(task);
     }
+    await Promise.all(active);
+    if (failure) throw failure;
   } finally {
     socket.terminate();
   }
