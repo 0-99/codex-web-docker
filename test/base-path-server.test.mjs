@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
@@ -82,6 +83,40 @@ test("serves the complete application below a configured base path", async (t) =
     });
     socket.addEventListener("error", reject);
   });
+});
+
+test("styles and lazy imports stay inside the deployed asset directory", async (t) => {
+  const origin = await startServer(t, "/ci/nested/");
+  const base = new URL("/ci/nested/assets/", origin);
+  const dir = path.resolve("scratch/asar/webview/assets");
+  const targets = new Set();
+
+  // Resolve actual bundle references as the browser does. An incorrect
+  // relative path can still return 200 from the HTML navigation fallback.
+  for (const name of await fs.readdir(dir, { recursive: true })) {
+    const css = name.endsWith(".css");
+    if (!css && !name.endsWith(".js")) continue;
+    const source = readFileSync(path.join(dir, name), "utf8");
+    const refs = css
+      ? /url\(\s*["']?([^"')\s]+\.(?:woff2?|svg|png|webp))["']?\s*\)/g
+      : /import\(\s*["']([^"']*dotnet\.js)["']/g;
+    const owner = new URL(name.split(path.sep).join("/"), base);
+    for (const [, ref] of source.matchAll(refs)) {
+      if (/^(?:https?:|data:)/.test(ref)) continue;
+      const target = new URL(ref, owner);
+      assert.ok(target.href.startsWith(base.href), name + " references " + ref);
+      targets.add(target.href);
+    }
+  }
+
+  for (const asset of ["OpenAISans-Regular.", "KaTeX_Main-Regular.", "dotnet.js"]) {
+    assert.ok([...targets].some((url) => url.startsWith(base.href + asset)), asset);
+  }
+  for (const url of targets) {
+    const response = await fetch(url, { method: "HEAD" });
+    assert.equal(response.status, 200, url);
+    assert.doesNotMatch(response.headers.get("content-type"), /text\/html/, url);
+  }
 });
 
 test("keeps serving the application at the root by default", async (t) => {

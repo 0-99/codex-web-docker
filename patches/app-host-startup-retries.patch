@@ -69,7 +69,16 @@
                clearTimeout(o);
              }
            }
-@@ -456,7 +463,23 @@
+@@ -454,9 +461,32 @@
+             u = "policy-validation";
+             let m = (0, I.bA)(c, p);
++            // Restricted policies require an Electron relaunch with Node
++            // permissions. The Web shim cannot perform it. Stop before any
++            // chat relay starts and leave the reason visible in the browser.
++            if (m.kind === "restricted" && globalThis.__codexWebStartup) {
++              globalThis.__codexWebStartup.fail("restricted-network");
++              return !1;
++            }
              if (((u = "node-permissions"), !(0, v.V)(m))) return !1;
              return ((P = m), !0);
            } catch (m) {
@@ -94,7 +103,7 @@
                null != g &&
                m instanceof s.kK &&
                "config-server-login" === m.reason
-@@ -465,13 +488,14 @@
+@@ -465,13 +495,14 @@
                ((e = !1), (f = null), (p = 0));
                continue;
              }
@@ -110,7 +119,7 @@
                  "policy-read" === u &&
                  null != f &&
                  !e &&
-@@ -488,6 +512,10 @@
+@@ -488,6 +519,10 @@
              ) {
                await new Promise((e) => setTimeout(e, n));
                continue;

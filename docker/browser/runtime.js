@@ -66,6 +66,7 @@
         "App-Server verbunden · ein Thread konnte nicht wiederhergestellt werden",
       failed: "Verbindung beendet · bitte Serverprotokoll prüfen",
       failureKinds: {
+        "restricted-network": "Start gestoppt. Codex Web kann die vorgeschriebene Netzwerkrichtlinie nicht durchsetzen. Wende dich an deine IT-Administration.",
         "startup-policy": "Startkonfiguration konnte nicht geladen werden. Konfiguration prüfen und Web-Backend neu starten.",
         "retry-exhausted": "App-Server nach mehreren Versuchen nicht erreichbar",
         "relay-disconnected": "App-Server-Relay beendet · bitte Serverprotokoll prüfen",
@@ -99,6 +100,7 @@
       degraded: "App-server connected · a thread could not be restored",
       failed: "Connection stopped · please check the server log",
       failureKinds: {
+        "restricted-network": "Startup stopped. Codex Web cannot enforce the required network policy. Contact your IT administrator.",
         "startup-policy": "Could not load startup policy. Check configuration and restart the Web backend.",
         "retry-exhausted": "App-server unavailable after repeated attempts",
         "relay-disconnected": "App-server relay stopped · please check the server log",

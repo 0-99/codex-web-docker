@@ -126,6 +126,12 @@ disconnects and transient server errors. Invalid, oversized or rejected policy
 responses stop startup with a visible error. Correct the cause and restart the
 Web backend. A permanent rejection does not trigger a container restart loop.
 
+A policy with `requirements.application.network.enabled` set to `true`
+requires an Electron restart with restricted Node.js permissions. Codex Web
+cannot enforce these permissions. It stops before opening chat and displays
+a network policy error. Retrying or restarting the container cannot resolve
+this restriction. Contact your administrator for a supported client.
+
 If your organization requires configuration server sign-in, open the Web UI
 and select **Sign in to configuration server**. Complete the provider flow in
 the new tab within Desktop's five-minute window. The sign-in URL is available

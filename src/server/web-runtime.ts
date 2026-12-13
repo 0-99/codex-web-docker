@@ -8,6 +8,8 @@ import type { ServerResponse } from "node:http";
 import { pathAtBase } from "./base-path";
 import { startRemotePairing } from "./remote-pairing";
 
+type StartupFailure = "startup-policy" | "restricted-network";
+
 declare global {
   // Desktop's policy reader runs in this process before it creates any chat
   // relays. Only an external proxy owns the transport retry schedule.
@@ -16,7 +18,7 @@ declare global {
     exhausted: boolean;
     loginAttempted: boolean;
     signIn: (url?: string) => void;
-    fail: () => void;
+    fail: (failureKind?: StartupFailure) => void;
   } | undefined;
 }
 
@@ -30,7 +32,7 @@ type Status = {
   failedThreads?: number;
   rpcMethod?: string;
   errorCode?: number | null;
-  failureKind?: "retry-exhausted" | "relay-disconnected" | "startup-policy";
+  failureKind?: "retry-exhausted" | "relay-disconnected" | StartupFailure;
 };
 const phases = new Set([
   "connecting",
@@ -181,10 +183,10 @@ export async function installWebRuntime(
       loginUrl = url;
       publish({ phase: url ? "startup-login" : "connecting", updatedAt: Date.now() });
     },
-    fail() {
+    fail(failureKind: StartupFailure = "startup-policy") {
       loginUrl = undefined;
       if (!startup.exhausted)
-        publish({ phase: "failed", failureKind: "startup-policy", updatedAt: Date.now() });
+        publish({ phase: "failed", failureKind, updatedAt: Date.now() });
     },
   };
   globalThis.__codexWebStartup = startup;

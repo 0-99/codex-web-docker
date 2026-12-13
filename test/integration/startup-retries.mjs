@@ -247,6 +247,8 @@ async function policyServer(t, action, handle) {
     endpoint.close();
   });
   const methods = [];
+  let connections = 0;
+  endpoint.on("connection", () => connections++);
   endpoint.on("connection", (ws) =>
     ws.on("message", (raw) => {
       const { id, method } = JSON.parse(String(raw));
@@ -267,8 +269,39 @@ async function policyServer(t, action, handle) {
     CODEX_APP_SERVER_HANDSHAKE_TIMEOUT_MS: "500",
     CODEX_APP_SERVER_MAX_PAYLOAD: "512",
   });
-  return { ...backend, methods };
+  return { ...backend, methods, connectionCount: () => connections };
 }
+
+test(
+  "a valid restricted network policy stops Desktop before chat without relaunching",
+  { timeout: 20000 },
+  async (t) => {
+    const { snapshot, methods, connectionCount } = await policyServer(
+      t,
+      "terminate-parent",
+      (ws, id) => {
+        const network = { enabled: true, domains: { "example.org": "allow" } };
+        ws.send(JSON.stringify({
+          id,
+          result: { requirements: { application: { network } } },
+        }));
+      },
+    );
+    await until(
+      async () => (await snapshot())?.failureKind === "restricted-network",
+      "visible network policy error",
+    );
+    // The short-lived policy helper disconnects after the reply. Its exit
+    // must not replace the error or trigger another connection.
+    await delay(800);
+    const state = await snapshot();
+    assert.equal(state.enabled, true);
+    assert.equal(state.phase, "failed");
+    assert.equal(state.failureKind, "restricted-network");
+    assert.equal(connectionCount(), 1);
+    assert.deepEqual(methods, ["configRequirements/read"]);
+  },
+);
 
 for (const fault of ["timeout", "temporary", "oversized", "rejected"]) {
   test(
