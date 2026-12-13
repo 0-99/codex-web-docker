@@ -121,9 +121,10 @@ the Web backend exits with code 143 so Docker can apply its restart policy.
 The backend receives the exhaustion report directly, even when Desktop runs
 the relay inside a utility process. Native CLI timeouts are unchanged.
 
-The first policy read shares the connection retry budget, including timeouts,
-disconnects and transient server errors. Invalid, oversized or rejected policy
-responses stop startup with a visible error. Correct the cause and restart the
+Initialization and the first policy read share the connection retry budget
+for timeouts, disconnects and transient server errors. Malformed or unmatched
+RPC replies, oversized frames and permanent policy rejections stop startup
+with a visible error. Correct the cause and restart the
 Web backend. A permanent rejection does not trigger a container restart loop.
 
 A policy with `requirements.application.network.enabled` set to `true`

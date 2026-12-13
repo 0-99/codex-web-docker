@@ -393,3 +393,11 @@ clears it after login and never opens a second helper on policy failure.
 Review the numbered startup and onboarding chunks in `test/integration/desktop.mjs`
 and `test/integration/runtime-image.mjs` together. Preserve the real onboarding
 decision and the negative control for early navigation when moving the probes.
+
+Run `node --test test/integration/attachments.mjs` after preparing Desktop
+and installing Playwright Chromium. Check the return shape of
+`fileAttachments.pickFiles` and the folder path convention against the new
+app host. Port the preview URL builder and validator together, including the
+module IDs in the test. The built-image test also opens the actual composer
+menu and cancels the picker before sending a message. Keep this check even
+if the service tests pass, since Desktop may change how the menu calls it.

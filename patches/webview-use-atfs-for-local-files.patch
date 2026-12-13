@@ -1,11 +1,46 @@
 --- a/webview/assets/async/448563.6989a96064.js
 +++ b/webview/assets/async/448563.6989a96064.js
-@@ -456844,7 +456844,7 @@
+@@ -310419,14 +310419,20 @@
+             case "http:":
+             case "https:":
+-            case "app:":
++            case "app:": {
++              // Keep native URLs rooted at app://fs and scope HTTP previews
++              // to this deployment before validating the decoded file path.
++              const prefix = "app:" === t.protocol
++                ? "/@fs"
++                : new URL("@fs", document.baseURI).pathname;
+               return (
+                 ("app:" === t.protocol
+                   ? "fs" === t.host
+                   : t.origin === new URL(document.baseURI).origin) &&
+-                t.pathname.startsWith("/@fs/") &&
+-                i(t.pathname.slice(4))
++                t.pathname.startsWith(prefix + "/") &&
++                i(t.pathname.slice(prefix.length))
+               );
++            }
+             case "file:":
+               return "" === t.hostname && i(t.pathname);
+             default:
+               return [
+@@ -456844,13 +456850,12 @@
          B: function (e) {
            var t;
            let n;
 -          return `app://fs${
-+          return `${
-             ((t = e),
-             (n = encodeURI((0, r.H7)((0, r.AQ)(t)))
-               .replaceAll("#", "%23")
+-            ((t = e),
+-            (n = encodeURI((0, r.H7)((0, r.AQ)(t)))
+-              .replaceAll("#", "%23")
+-              .replaceAll("?", "%3F")),
+-            `/@fs${n}`)
+-          }`;
++          // Absolute HTTP URLs also survive Desktop's image URL checks.
++          t = e;
++          n = encodeURI((0, r.H7)((0, r.AQ)(t)))
++            .replaceAll("#", "%23")
++            .replaceAll("?", "%3F");
++          return new URL("@fs", document.baseURI).href + n;
+         },
+       },
+     );

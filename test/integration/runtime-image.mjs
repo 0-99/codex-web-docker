@@ -296,6 +296,20 @@ async function verifyRuntime(t, coldStart) {
     else await threadTitle.click();
     await page.getByText("CI assistant response 1", { exact: true }).first().waitFor();
     await dismissDialogs(page);
+    if (coldStart === 1) {
+      // A service-only test cannot tell when Desktop moves the menu action
+      // to another native API. Exercise the shipped entry point and cancel
+      // so the normal chat assertions also cover the draft after dismissal.
+      stage = "open attachment picker in saved chat";
+      await page.getByRole("button", { name: "Add files and more", exact: true }).click();
+      const action = page.getByText(/^(Files and folders|Add photos)$/).filter({ visible: true }).first();
+      const [picker] = await Promise.all([
+        page.waitForEvent("filechooser", { timeout: 15000 }),
+        action.click(),
+      ]);
+      await picker.element().dispatchEvent("cancel");
+      assert.equal(await picker.element().evaluate((input) => input.isConnected), false);
+    }
     stage = "continue saved thread";
     const composer = page.locator('[contenteditable="true"]:visible').first();
     await composer.fill("Continue the saved CI conversation.");
