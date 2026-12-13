@@ -144,9 +144,9 @@ finite retry exhaustion, and creates/reuses a fresh named Codex-home volume.
 The built-image browser check covers issue #22 through the actual New Project
 form: open Add, cancel with the button and Escape, preserve the project name,
 navigate real container directories, and return the selected folder to the form.
-A separate page removes only the picker IPC handler from the shipped preload
+A separate page removes only the picker service override from the shipped preload
 and requires that same Add action to fail at opening the picker. This control
-guards against a regression test that passes without the upstream correction.
+guards against a regression test that passes without the Web picker.
 The Docker browser workflow repeats with three fresh CLI/Web homes and browser
 contexts. Wait for the main surface before selecting a saved conversation: an
 absent Skip button can be the blank, asynchronous transition out of onboarding,

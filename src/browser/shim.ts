@@ -133,7 +133,7 @@ type StatsigDynamicConfigEvaluation = {
 };
 
 type ElectronShimState = {
-  services?: Record<string, unknown>;
+  withBrowserServices: (services: Record<string, unknown>) => Record<string, unknown>;
   initialRoute?: string;
   initialSidebarState?: boolean;
   webBuildRevision?: string;
@@ -502,16 +502,42 @@ window.__ELECTRON_SHIM__ = ((): ElectronShimState => {
   const electronShim: ElectronShimState = {
     // The deployed wrapper revision is independent of the Desktop version.
     webBuildRevision: __CODEX_WEB_REVISION__,
-    // Keep device-local services in the browser while forwarding other services to the host.
-    services: {
-      clipboard: {
-        async readText(): Promise<string> {
-          return navigator.clipboard.readText();
+    withBrowserServices(services) {
+      // Desktop now calls a service instead of sending a picker IPC message.
+      // Keep the host's RPC methods intact, including non-enumerable ones.
+      // Only the native dialog needs a browser implementation in this tab.
+      const workspace = services.desktopWorkspace;
+      return {
+        ...services,
+        desktopWorkspace: isRecord(workspace)
+          ? new Proxy(workspace, {
+              get(target, key) {
+                if (key === "pickRoot") {
+                  return async () => {
+                    const root = await openSelectWorkspaceRootDialog({
+                      listDirectory: requestWorkspaceDirectoryEntries,
+                      mode: "pick",
+                    });
+                    if (root) {
+                      emitRendererEvent("codex_desktop:message-for-view", [
+                        { type: "workspace-root-option-picked", root },
+                      ]);
+                    }
+                  };
+                }
+                return Reflect.get(target, key);
+              },
+            })
+          : workspace,
+        clipboard: {
+          async readText(): Promise<string> {
+            return navigator.clipboard.readText();
+          },
+          async writeText(text: string): Promise<void> {
+            await navigator.clipboard.writeText(text);
+          },
         },
-        async writeText(text: string): Promise<void> {
-          await navigator.clipboard.writeText(text);
-        },
-      },
+      };
     },
     overrideAdapter: {
       getDynamicConfigOverride(evaluation) {
@@ -610,22 +636,6 @@ export const ipcRenderer = {
 
       if (isLocalFilePickerMessage(args[0])) {
         return handleLocalFilePickerMessage(args[0]);
-      }
-
-      if (
-        isRecord(args[0]) &&
-        args[0].type === "electron-pick-workspace-root-option"
-      ) {
-        return openSelectWorkspaceRootDialog({
-          listDirectory: requestWorkspaceDirectoryEntries,
-          mode: "pick",
-        }).then((root) => {
-          if (root) {
-            emitRendererEvent("codex_desktop:message-for-view", [
-              { type: "workspace-root-option-picked", root },
-            ]);
-          }
-        });
       }
 
       if (isUnhandledAddWorkspaceRootOptionMessage(args[0])) {

@@ -5,8 +5,8 @@ import ts from "typescript";
 import { until } from "./support.mjs";
 
 // Reproduce the old browser behavior without replacing the Desktop UI, its
-// filesystem RPCs, or the Docker image. Remove only the newly handled picker
-// message from the shipped preload, leaving the original native fallback.
+// filesystem RPCs, or the Docker image. Remove only the pickRoot
+// override from the shipped preload, leaving the original native fallback.
 export function withoutProjectPickerHandler(source) {
   const file = ts.createSourceFile(
     "preload.js",
@@ -19,9 +19,10 @@ export function withoutProjectPickerHandler(source) {
   function visit(node) {
     if (
       ts.isIfStatement(node) &&
-      node.expression
-        .getText(file)
-        .includes("electron-pick-workspace-root-option")
+      ts.isBinaryExpression(node.expression) &&
+      node.expression.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+      ts.isStringLiteral(node.expression.right) &&
+      node.expression.right.text === "pickRoot"
     ) {
       matches.push(node);
     }
@@ -31,7 +32,7 @@ export function withoutProjectPickerHandler(source) {
   assert.equal(
     matches.length,
     1,
-    "Locate exactly one shipped folder-picker IPC handler",
+    "Locate exactly one shipped folder-picker service override",
   );
   const handler = matches[0];
   assert.equal(handler.elseStatement, undefined);
@@ -202,7 +203,7 @@ export async function verifyProjectFolderPicker(
   );
 
   await t.test(
-    "issue #22 control: the same Add action fails without the upstream IPC handler",
+    "issue #22 control: the same Add action fails without the browser service override",
     async () => {
       const browser = page.context().browser();
       assert.ok(browser, "The control needs an independent browser context");
