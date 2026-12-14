@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { chromium } from "playwright";
+import { backgroundAndRestore } from "./composer-input.mjs";
 import electron from "../../src/server/electron/index.js";
 import { startIpcBridgeServer } from "../../src/server/main.js";
 
@@ -56,6 +57,15 @@ for (const basePath of ["/", "/ci/nested/"]) {
       );
       await page.setContent(`<base href="${basePath}"><button>Pick</button>
         <script type="module" src="assets/preload.js"></script>`);
+      await backgroundAndRestore(page);
+      // The renderer probes dropped files for a native path before choosing
+      // the browser byte-transfer fallback. Chromium never exposes that path.
+      assert.equal(
+        await page.evaluate(() =>
+          window.electronBridge.getPathForFile(new File(["ci"], "drop.png")),
+        ),
+        null,
+      );
       await page.evaluate(async () => {
         // Use Desktop's own callable RPC stub. A plain object here would
         // hide a service override that only recognizes typeof "object".

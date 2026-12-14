@@ -796,7 +796,9 @@ export const contextBridge = {
 
 export const webUtils = {
   getPathForFile(_file: File): string | null {
-    return unimplemented("webUtils.getPathForFile");
+    // Browser files have no trusted host path. Let Desktop fall back to
+    // reading their bytes, including for drag-and-drop and clipboard images.
+    return null;
   },
 };
 

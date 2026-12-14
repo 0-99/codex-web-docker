@@ -3,6 +3,7 @@ import { once } from "node:events";
 import fs from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
+import { checkCliContracts } from "./cli-contracts.mjs";
 import {
   appServerFixture,
   childProcess,
@@ -126,10 +127,10 @@ test(
   },
 );
 
-// The pairing contract is a CLI capability check. Running it once per suite
+// Generate the protocol once per suite. Sharing the schema across checks
 // avoids starting another CLI container before every chat or browser test.
 test(
-  "real CLI advertises the remote pairing protocol",
+  "real CLI supports pairing, resume, image inputs and approval decisions",
   { timeout: 60_000 },
   async (t) => {
     const binary = isolatedCliPath();
@@ -170,23 +171,6 @@ test(
       0,
       `CLI schema generation failed (${signal ?? code}): ${generator.log()}`,
     );
-    const schema = JSON.parse(
-      await fs.readFile(
-        path.join(schemaDirectory, "ClientRequest.json"),
-        "utf8",
-      ),
-    );
-    const serialized = JSON.stringify(schema);
-    for (const method of [
-      "remoteControl/enable",
-      "remoteControl/pairing/start",
-    ])
-      assert.ok(serialized.includes(`"${method}"`), `CLI supports ${method}`);
-    assert.ok(
-      schema.definitions.RemoteControlEnableParams.properties.ephemeral,
-    );
-    assert.ok(
-      schema.definitions.RemoteControlPairingStartParams.properties.manualCode,
-    );
+    await checkCliContracts(schemaDirectory);
   },
 );

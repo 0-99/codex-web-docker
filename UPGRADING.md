@@ -401,3 +401,20 @@ app host. Port the preview URL builder and validator together, including the
 module IDs in the test. The built-image test also opens the actual composer
 menu and cancels the picker before sending a message. Keep this check even
 if the service tests pass, since Desktop may change how the menu calls it.
+
+### Composer and protocol regressions
+
+The five existing Desktop cold starts also exercise image paste, drop and
+file selection with synthetic PNGs. The native CLI shares the Web host's
+temporary files, so the test can decode each image at the local model endpoint
+and check its color. A separate CLI container has its own temporary directory.
+Keep the command approval cases on both CLI variants. The gateway inserts an
+approval during a real turn and consumes the mobile dialog's reply locally.
+No command is executed. Review the request and decision shapes against the
+generated CLI schema in `test/integration/cli-contracts.mjs` on upgrades.
+
+Chromium simulates visibility changes and keyboard geometry alongside real
+viewport resizing. Check physical keyboard behavior, OS clipboard access and
+app suspension on a phone when changing these integrations. The browser auth
+test covers simultaneous desktop and phone sessions. The proxy test cuts the
+connection after an assistant delta and checks that recovery sends no second turn.

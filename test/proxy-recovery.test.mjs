@@ -296,3 +296,51 @@ test(
     assert.ok((await f.call("turn/start", { threadId: "saved" })).result);
   },
 );
+
+test(
+  "connection loss after the first assistant delta resumes without resubmitting the turn",
+  { timeout: 5000 },
+  async (t) => {
+    const threadId = "streaming";
+    const turn = { id: "turn-1", status: "inProgress" };
+    const f = await fixture(t, (request, { reply }) => {
+      if (request.method === "turn/start") reply({ turn });
+      else reply({ thread: { id: threadId, turns: [turn] } });
+    });
+    await f.call("thread/start");
+    await f.call("turn/start", { threadId, input: [] });
+    const delta = (socket, text) =>
+      socket.send(
+        JSON.stringify({
+          method: "item/agentMessage/delta",
+          params: { threadId, turnId: turn.id, itemId: "answer", delta: text },
+        }),
+      );
+    const chunks = () =>
+      f.outputs
+        .filter((m) => m.method === "item/agentMessage/delta")
+        .map((m) => m.params.delta);
+    delta(f.connections[0], "first");
+    await until(() => chunks().length === 1);
+    f.connections[0].terminate();
+    await until(() => /reconnecting/.test(f.stderr()));
+    // A read acts as a barrier. The proxy must finish resuming the existing
+    // thread before the server delivers the rest of the same answer.
+    await f.call("thread/read", { threadId });
+    const resumed = f.requests.filter((r) => r.method === "thread/resume");
+    assert.deepEqual(
+      resumed.map((r) => [r.epoch, r.params.threadId]),
+      [[2, threadId]],
+    );
+    delta(f.connections[1], " second");
+    f.connections[1].send(
+      JSON.stringify({
+        method: "turn/completed",
+        params: { threadId, turn: { ...turn, status: "completed" } },
+      }),
+    );
+    await until(() => f.outputs.some((m) => m.method === "turn/completed"));
+    assert.deepEqual(chunks(), ["first", " second"]);
+    assert.equal(f.requests.filter((r) => r.method === "turn/start").length, 1);
+  },
+);
