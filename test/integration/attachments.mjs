@@ -216,6 +216,30 @@ for (const basePath of ["/", "/ci/nested/"]) {
         await Promise.all(paths.map((file) => fs.unlink(file)));
       }
 
+      // A host-local path is unusable in the companion CLI container. Only
+      // the browser's temporary images should switch to inline transport.
+      const inputs = await page.evaluate(async (uploadedPath) => {
+        const { __webpack_modules__: modules } = await import(
+          new URL("assets/async/448563.6989a96064.js", document.baseURI).href
+        );
+        const input = {};
+        modules.OoLr({}, input, {
+          d: (target, _, values) => Object.assign(target, values),
+        });
+        return [
+          uploadedPath,
+          "/tmp/codex-clipboard-ci.png",
+          "/workspace/test.png",
+        ].map((localPath) =>
+          input.K("data:image/png;base64,AA==", { localPath }),
+        );
+      }, paths[0]);
+      assert.deepEqual(inputs, [
+        { type: "image", url: "data:image/png;base64,AA==" },
+        { type: "image", url: "data:image/png;base64,AA==" },
+        { type: "localImage", path: "/workspace/test.png" },
+      ]);
+
       // Invoke both patched Desktop modules. Stand in only for the path
       // normalizer and the final filename predicate to inspect its exact input.
       const name = path.join(dir, "Grüße #1? 50%.txt");

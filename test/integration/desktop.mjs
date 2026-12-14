@@ -23,10 +23,9 @@ for (let startupRun = 1; startupRun <= 5; startupRun++)
     { timeout: 180000 },
     async (t) => {
       const appServer = await appServerFixture(t);
-      // Reuse the five independent cold starts. Only the native CLI shares
-      // the browser host's temporary upload directory.
-      const imageMode = !process.env.CODEX_TEST_IMAGE_REF &&
-        [null, "paste", "drop", null, null, "picker"][startupRun];
+      // Reuse all five cold starts on each CLI. The container variant also
+      // checks that image delivery works without the Web host's temp files.
+      const imageMode = { 1: "paste", 2: "drop", 5: "picker" }[startupRun];
       const approval = startupRun === 3 || startupRun === 4
         ? commandApproval(startupRun === 3 ? "accept" : "decline")
         : undefined;

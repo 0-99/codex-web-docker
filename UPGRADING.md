@@ -408,9 +408,10 @@ if the service tests pass, since Desktop may change how the menu calls it.
 ### Composer and protocol regressions
 
 The five existing Desktop cold starts also exercise image paste, drop and
-file selection with synthetic PNGs. The native CLI shares the Web host's
-temporary files, so the test can decode each image at the local model endpoint
-and check its color. A separate CLI container has its own temporary directory.
+file selection with synthetic PNGs. Both CLI variants must deliver one image
+of the expected color to the local model endpoint. Keep temporary browser
+images inline in the Desktop input builder (module `OoLr`). The companion
+container shares workspaces with the Web host and has its own temp directory.
 Keep the command approval cases on both CLI variants. The gateway inserts an
 approval during a real turn and consumes the mobile dialog's reply locally.
 No command is executed. Review the request and decision shapes against the

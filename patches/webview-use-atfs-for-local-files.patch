@@ -1,6 +1,18 @@
 --- a/webview/assets/async/448563.6989a96064.js
 +++ b/webview/assets/async/448563.6989a96064.js
-@@ -310419,14 +310419,20 @@
+@@ -103562,6 +103562,11 @@
+       {
+         K: function (e, { localPath: t, isRemoteHost: n = !1 } = {}) {
+           let r = /^data:image\//i.test(e);
++          // Browser uploads and pasted images live on the Web host. Send
++          // their existing data URLs across the CLI container boundary.
++          // Keep the native path preference for shared workspace images.
++          if (r && t && /\/(?:codex-web-uploads-[^/]+\/|codex-clipboard-)[^/]+$/.test(t))
++            return { type: "image", url: e };
+           if (!n && t) return { type: "localImage", path: t };
+           if (r) return { type: "image", url: e };
+           let i = e;
+@@ -310419,14 +310424,20 @@
              case "http:":
              case "https:":
 -            case "app:":
@@ -24,7 +36,7 @@
                return "" === t.hostname && i(t.pathname);
              default:
                return [
-@@ -456844,13 +456850,12 @@
+@@ -456844,13 +456855,12 @@
          B: function (e) {
            var t;
            let n;
