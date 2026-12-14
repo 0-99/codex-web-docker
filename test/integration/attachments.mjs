@@ -174,6 +174,48 @@ for (const basePath of ["/", "/ci/nested/"]) {
         await fs.unlink(file.fsPath);
       }
 
+      // Desktop classifies picker results by fsPath before consulting the
+      // display label. Exercise its shipped classifier so a format change in
+      // either project is visible during upgrades.
+      const extensions = ["png", "jpg", "jpeg", "gif", "webp"];
+      const mixed = await choose({});
+      await mixed.setFiles(
+        [...extensions, "html", "svg"].map((ext) => ({
+          name: "private-name." + ext.toUpperCase(),
+          mimeType: "application/octet-stream",
+          buffer: Buffer.from("classification only"),
+        })),
+      );
+      const paths = (await selection()).map((file) => file.fsPath);
+      try {
+        const classified = await page.evaluate(async (paths) => {
+          const { __webpack_modules__: modules } = await import(
+            new URL("assets/async/186717.f64aa26a00.js", document.baseURI).href
+          );
+          const formats = {};
+          modules.Ymp9({}, formats, {
+            d: (target, _, values) => Object.assign(target, values),
+          });
+          return { supported: formats.h8, images: paths.map(formats.DE) };
+        }, paths);
+        assert.deepEqual(
+          classified.supported.sort(),
+          extensions.slice().sort(),
+        );
+        assert.deepEqual(classified.images, [
+          ...extensions.map(() => true),
+          false,
+          false,
+        ]);
+        assert.deepEqual(
+          paths.map((file) => path.extname(file)),
+          [...extensions.map((ext) => "." + ext), "", ""],
+        );
+        for (const file of paths) assert.doesNotMatch(file, /private-name/);
+      } finally {
+        await Promise.all(paths.map((file) => fs.unlink(file)));
+      }
+
       // Invoke both patched Desktop modules. Stand in only for the path
       // normalizer and the final filename predicate to inspect its exact input.
       const name = path.join(dir, "Grüße #1? 50%.txt");
