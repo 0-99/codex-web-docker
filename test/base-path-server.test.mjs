@@ -128,7 +128,7 @@ test("keeps serving the application at the root by default", async (t) => {
 });
 
 test(
-  "logout closes every IPC tab of this session and preserves a separate login",
+  "logout revokes IPC and attachment access for just the signed-out session",
   { timeout: 10000 },
   async (t) => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "web-ipc-"));
@@ -167,6 +167,29 @@ test(
     }
     const first = await login();
     const other = await login();
+    // A cached preview URL must still require an active session. Use the
+    // real multipart route so the file and its URL are both known to exist.
+    const upload = (cookie) => {
+      const body = new FormData();
+      body.append("files", new Blob(["draft"]), "draft.txt");
+      return fetch(origin + "/ipc/__backend/upload", {
+        method: "POST",
+        headers: { Origin: origin, Cookie: cookie },
+        body,
+      });
+    };
+    const uploaded = await upload(first);
+    assert.equal(uploaded.status, 200);
+    const {
+      files: [file],
+    } = await uploaded.json();
+    t.after(() => fs.unlink(file.fsPath));
+    const preview = (cookie) =>
+      fetch(origin + "/ipc/@fs" + file.fsPath, {
+        headers: { Cookie: cookie },
+      });
+    assert.equal(await (await preview(first)).text(), "draft");
+
     const tabs = [first, first, other].map(
       (cookie) =>
         new WebSocket(origin.replace(/^http/, "ws") + "/ipc/__backend/ipc", {
@@ -187,5 +210,8 @@ test(
     await closed;
     assert.equal(tabs[2].readyState, WebSocket.OPEN);
     tabs[2].terminate();
+    assert.equal((await preview(first)).status, 401);
+    assert.equal((await upload(first)).status, 401);
+    assert.equal(await (await preview(other)).text(), "draft");
   },
 );

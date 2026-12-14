@@ -202,7 +202,7 @@ function WorkspaceRootDialog({
                     {mode === "pick" ? "Select folder" : "Add remote project"}
                   </div>
                   <div className={["sr-only"].join(" ")} id={DESCRIPTION_ID}>
-                    Choose a folder on the Codex Web host for your project.
+                    Choose a folder on the Codex Web host.
                   </div>
                 </div>
               </div>

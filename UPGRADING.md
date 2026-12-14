@@ -393,3 +393,32 @@ clears it after login and never opens a second helper on policy failure.
 Review the numbered startup and onboarding chunks in `test/integration/desktop.mjs`
 and `test/integration/runtime-image.mjs` together. Preserve the real onboarding
 decision and the negative control for early navigation when moving the probes.
+
+Run `node --test test/integration/attachments.mjs` after preparing Desktop
+and installing Playwright Chromium. Check the return shape of
+`fileAttachments.pickFiles` and the folder path convention against the new
+app host. Compare the image suffix list in the upload route with Desktop's
+picker classifier (module `Ymp9` in the attachment test). Desktop looks at
+the temporary file path first, even when the display label has an extension.
+Port the preview URL builder and validator together, including the
+module IDs in the test. The built-image test also opens the actual composer
+menu and cancels the picker before sending a message. Keep this check even
+if the service tests pass, since Desktop may change how the menu calls it.
+
+### Composer and protocol regressions
+
+The five existing Desktop cold starts also exercise image paste, drop and
+file selection with synthetic PNGs. Both CLI variants must deliver one image
+of the expected color to the local model endpoint. Keep temporary browser
+images inline in the Desktop input builder (module `OoLr`). The companion
+container shares workspaces with the Web host and has its own temp directory.
+Keep the command approval cases on both CLI variants. The gateway inserts an
+approval during a real turn and consumes the mobile dialog's reply locally.
+No command is executed. Review the request and decision shapes against the
+generated CLI schema in `test/integration/cli-contracts.mjs` on upgrades.
+
+Chromium simulates visibility changes and keyboard geometry alongside real
+viewport resizing. Check physical keyboard behavior, OS clipboard access and
+app suspension on a phone when changing these integrations. The browser auth
+test covers simultaneous desktop and phone sessions. The proxy test cuts the
+connection after an assistant delta and checks that recovery sends no second turn.

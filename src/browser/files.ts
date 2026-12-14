@@ -11,17 +11,18 @@ type CodexFetchMessage = {
 };
 
 type PickFilesRequest = {
+  acceptedFileExtensions?: string[] | null;
+  allowMultiple?: boolean;
+  kind?: "file" | "directory";
   imagesOnly?: boolean;
   pickerTitle?: string;
 };
 
 function openBrowserFilePicker({
-  allowMultiple,
+  acceptedFileExtensions,
+  allowMultiple = true,
   imagesOnly,
-}: {
-  allowMultiple: boolean;
-  imagesOnly?: boolean;
-}): Promise<File[]> {
+}: PickFilesRequest): Promise<File[]> {
   return new Promise((resolve, reject) => {
     const input = document.createElement("input");
     let settled = false;
@@ -62,6 +63,13 @@ function openBrowserFilePicker({
     input.multiple = allowMultiple;
     if (imagesOnly) {
       input.accept = "image/*";
+    } else if (acceptedFileExtensions?.length) {
+      // Desktop sends bare extensions. HTML requires a leading period.
+      input.accept = acceptedFileExtensions
+        .map((extension) =>
+          extension.startsWith(".") ? extension : "." + extension,
+        )
+        .join(",");
     }
     Object.assign(input.style, {
       height: "1px",
@@ -105,6 +113,24 @@ async function uploadFiles(files: File[]) {
   }
 
   return (await response.json()).files;
+}
+
+// Desktop expects a flat array of host paths. Keep the legacy IPC envelope
+// below separate so cancelling either picker never triggers an upload.
+export async function pickBrowserFiles(
+  request: PickFilesRequest,
+  pickDirectory: () => Promise<string | null>,
+) {
+  if (request.kind === "directory") {
+    // A browser directory input would upload every file and lose the host
+    // path that Desktop needs for folder references.
+    const root = await pickDirectory();
+    if (!root) return [];
+    const fsPath = root.replace(/\/+$/, "") || "/";
+    const label = fsPath.split("/").pop() || "/";
+    return [{ label, fsPath, path: fsPath === "/" ? "/" : fsPath + "/" }];
+  }
+  return uploadFiles(await openBrowserFilePicker(request));
 }
 
 export async function handleLocalFilePickerMessage(message: CodexFetchMessage) {

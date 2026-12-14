@@ -410,7 +410,14 @@ export async function startIpcBridgeServer(
         for await (const part of request.files()) {
           const label = part.filename?.trim() || "upload";
 
-          const uploadedPath = path.join(uploadRoot, randomUUID());
+          // Desktop tests fsPath before the display label when deciding
+          // whether to send image bytes. Keep only its supported raster
+          // suffixes and never use the client-supplied basename on disk.
+          const extension = path.extname(label).toLowerCase();
+          const suffix = [".png", ".jpg", ".jpeg", ".gif", ".webp"].includes(extension)
+            ? extension
+            : "";
+          const uploadedPath = path.join(uploadRoot, randomUUID() + suffix);
 
           await fs.writeFile(uploadedPath, await part.toBuffer(), {
               mode: shareUploads ? 0o640 : 0o666,

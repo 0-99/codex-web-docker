@@ -85,7 +85,29 @@ test(
     await page.waitForURL(origin + "/nested/");
     await page.waitForFunction(() => window.__CODEX_WEB_AUTH_ACTIONS__);
     assert.deepEqual(await actions(), ["logout"]);
+    // Give the phone its own cookie jar. A shared context would silently
+    // reuse the desktop login and make logout isolation impossible to test.
+    const phone = await browser.newPage({
+      locale: "en-US",
+      isMobile: true,
+      hasTouch: true,
+      viewport: { width: 393, height: 740 },
+    });
+    await phone.goto(origin + "/nested/");
+    await phone.getByLabel("Username").fill("test");
+    await phone.getByLabel("Password").fill("example-password");
+    await phone.getByLabel("Authenticator or recovery code").fill(recovery[1]);
+    await phone.getByText("Continue").click();
+    await phone.waitForURL(origin + "/nested/");
+    await phone.waitForFunction(() => window.__CODEX_WEB_AUTH_ACTIONS__);
+    await Promise.all([page.reload(), phone.reload()]);
+    for (const device of [page, phone])
+      await device.waitForFunction(() => window.__CODEX_WEB_AUTH_ACTIONS__);
     await invoke("logout");
+    await page.getByLabel("Username").waitFor();
+    await phone.reload();
+    await phone.waitForFunction(() => window.__CODEX_WEB_AUTH_ACTIONS__);
+    assert.equal(phone.url(), origin + "/nested/");
     await page.getByLabel("Username").fill("test");
     await page.getByLabel("Password").fill("example-password");
     await page.getByLabel("Authenticator or recovery code").fill(recovery[0]);

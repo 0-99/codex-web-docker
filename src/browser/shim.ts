@@ -10,6 +10,7 @@ import {
 import {
   handleLocalFilePickerMessage,
   isLocalFilePickerMessage,
+  pickBrowserFiles,
 } from "./files";
 import {
   openSelectWorkspaceRootDialog,
@@ -507,17 +508,34 @@ window.__ELECTRON_SHIM__ = ((): ElectronShimState => {
       // Keep the host's RPC methods intact, including non-enumerable ones.
       // Only the native dialog needs a browser implementation in this tab.
       const workspace = services.desktopWorkspace;
+      const attachments = services.fileAttachments;
+      const pickDirectory = () =>
+        openSelectWorkspaceRootDialog({
+          listDirectory: requestWorkspaceDirectoryEntries,
+          mode: "pick",
+        });
       return {
         ...services,
+        // The workspace is a record of methods, but fileAttachments is
+        // itself a callable RPC stub. Preserve its remote methods and disposal.
+        fileAttachments:
+          typeof attachments === "function" || isRecord(attachments)
+            ? new Proxy(attachments, {
+                get(target, key) {
+                  if (key === "pickFiles") {
+                    return (request: Parameters<typeof pickBrowserFiles>[0] = {}) =>
+                      pickBrowserFiles(request, pickDirectory);
+                  }
+                  return Reflect.get(target, key);
+                },
+              })
+            : attachments,
         desktopWorkspace: isRecord(workspace)
           ? new Proxy(workspace, {
               get(target, key) {
                 if (key === "pickRoot") {
                   return async () => {
-                    const root = await openSelectWorkspaceRootDialog({
-                      listDirectory: requestWorkspaceDirectoryEntries,
-                      mode: "pick",
-                    });
+                    const root = await pickDirectory();
                     if (root) {
                       emitRendererEvent("codex_desktop:message-for-view", [
                         { type: "workspace-root-option-picked", root },
@@ -778,7 +796,9 @@ export const contextBridge = {
 
 export const webUtils = {
   getPathForFile(_file: File): string | null {
-    return unimplemented("webUtils.getPathForFile");
+    // Browser files have no trusted host path. Let Desktop fall back to
+    // reading their bytes, including for drag-and-drop and clipboard images.
+    return null;
   },
 };
 

@@ -764,14 +764,81 @@ for (const logout of [false, true]) {
   );
 }
 
-// Keep initialize real on every socket. Tests control only the policy or
-// account operation whose response may be lost after the server processed it.
-async function startupFixture(t, args, request) {
+// The helper has one retry shared by both stages. A temporary initialize
+// failure followed by a temporary policy failure must not buy another retry.
+for (const fault of ["recover", "exhaust", "permanent"]) {
+  test(`startup initialize: ${fault}`, { timeout: 5000 }, async (t) => {
+    let attempts = 0;
+    let reads = 0;
+    const temporary = {
+      code: -32603,
+      message: "Temporary backend error",
+      data: { errorCode: "RequestFailed", statusCode: 503 },
+    };
+    const child = await startupFixture(
+      t,
+      ["--startup-oauth"],
+      (ws, { id, method }) => {
+        assert.equal(method, "configRequirements/read");
+        reads++;
+        // Valid notifications can arrive before the correlated response.
+        ws.send(JSON.stringify({ method: "account/updated", params: {} }));
+        ws.send(JSON.stringify(fault === "exhaust"
+          ? { id, error: temporary }
+          : { id, result: { requirements: null } }));
+      },
+      () => {
+        if (++attempts > 1) return;
+        return fault === "permanent"
+          ? { code: -32602, message: "Invalid client" }
+          : temporary;
+      },
+    );
+    const output = capture(child.stdout);
+    child.stdin.end('{"id":42,"method":"configRequirements/read"}\n');
+    const [code] = await once(child, "close");
+    assert.equal(attempts, fault === "permanent" ? 1 : 2);
+    assert.equal(reads, fault === "permanent" ? 0 : 1);
+    assert.equal(code, fault === "recover" ? 0 : 1);
+    if (fault === "recover") {
+      assert.deepEqual(JSON.parse(output.output()), {
+        id: 42, result: { requirements: null, appServerVersion: "1.0" },
+      });
+    } else assert.equal(output.output(), "");
+  });
+}
+
+// A valid JSON value can still be an invalid RPC reply. Count requests to
+// distinguish immediate rejection from a timeout followed by another read.
+for (const [name, reply] of [
+  ["null", () => null],
+  ["array", () => []],
+  ["missing ID", () => ({ result: { requirements: null } })],
+  ["wrong ID", (id) => ({ id: id + 1, result: { requirements: null } })],
+  ["ambiguous response", (id) => ({ id, result: { requirements: null }, error: null })],
+]) {
+  test(`startup rejects ${name} without retry`, { timeout: 5000 }, async (t) => {
+    let reads = 0;
+    const child = await startupFixture(t, ["--print-startup-config"], (ws, { id }) => {
+      reads++;
+      ws.send(JSON.stringify(reply(id)));
+    });
+    const output = capture(child.stdout);
+    child.stdin.end();
+    assert.equal((await once(child, "close"))[0], 1);
+    assert.equal(reads, 1);
+    assert.equal(output.output(), "");
+  });
+}
+
+async function startupFixture(t, args, request, initializeError) {
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   server.on("connection", (socket) =>
     socket.on("message", (raw) => {
       const message = JSON.parse(String(raw));
       if (message.method === "initialize") {
+        const error = initializeError?.();
+        if (error) return socket.send(JSON.stringify({ id: message.id, error }));
         socket.send(
           JSON.stringify({
             id: message.id,

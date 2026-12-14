@@ -303,7 +303,7 @@ test(
   },
 );
 
-for (const fault of ["timeout", "temporary", "oversized", "rejected"]) {
+for (const fault of ["timeout", "temporary", "oversized", "rejected", "null"]) {
   test(
     `Desktop bounds startup policy failure: ${fault}`,
     { timeout: 20000 },
@@ -314,6 +314,9 @@ for (const fault of ["timeout", "temporary", "oversized", "rejected"]) {
         action,
         (ws, id) => {
           if (fault === "timeout") return;
+          // JSON null is a broken frame. A valid policy with requirements:
+          // null, on the other hand, must still allow Desktop to launch.
+          if (fault === "null") return ws.send("null");
           ws.send(
             JSON.stringify(
               fault === "oversized"

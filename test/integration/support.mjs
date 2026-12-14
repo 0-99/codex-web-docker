@@ -122,8 +122,9 @@ export function rpcSocket(socket) {
 }
 
 // Remote-control enrollment belongs to the authenticated cloud service. Stub
-// only those two requests; all normal Desktop RPC reaches the real CLI.
-export async function pairingGateway(t, appServer, { delayMethods = {} } = {}) {
+// enrollment locally. Desktop tests can also insert one isolated approval
+// while forwarding the actual chat to the real CLI.
+export async function pairingGateway(t, appServer, { delayMethods = {}, approval } = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "cw-pair-"));
   const socketPath = path.join(directory, "rpc.sock");
   const server = http.createServer((_, reply) => reply.writeHead(404).end());
@@ -145,6 +146,7 @@ export async function pairingGateway(t, appServer, { delayMethods = {} } = {}) {
       const data = String(raw);
       const message = JSON.parse(data);
       traffic.push({ at: Date.now(), direction: "request", message });
+      if (approval?.outgoing(message, client)) return;
       if (
         message.method === "remoteControl/enable" ||
         message.method === "remoteControl/pairing/start"
@@ -171,12 +173,11 @@ export async function pairingGateway(t, appServer, { delayMethods = {} } = {}) {
       }
     });
     remote.on("message", (data) => {
-      traffic.push({
-        at: Date.now(),
-        direction: "response",
-        message: JSON.parse(String(data)),
-      });
-      if (client.readyState === WebSocket.OPEN) client.send(String(data));
+      const raw = String(data);
+      const message = JSON.parse(raw);
+      traffic.push({ at: Date.now(), direction: "response", message });
+      if (client.readyState !== WebSocket.OPEN) return;
+      if (!approval?.incoming(message, client, raw)) client.send(raw);
     });
     client.on("close", () => remote.terminate());
     remote.on("close", () => client.close());

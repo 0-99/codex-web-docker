@@ -4,6 +4,16 @@ import { WebSocket } from "ws";
 // A new transport may replay the initial read, never an interactive session.
 export class StartupConnectionError extends Error {}
 
+// The handshake and first policy read share one retry budget. Preserve
+// structured login and configuration errors for Desktop to act on.
+function transientStartupError({ code, data }) {
+  return (
+    (code === -32603 && data == null) ||
+    data?.errorCode === "Timeout" ||
+    [408, 429, 500, 502, 503, 504].includes(data?.statusCode)
+  );
+}
+
 // Desktop's startup helper speaks a small JSONL protocol without initialize.
 // The external server speaks regular RPC. Keep this short-lived connection
 // independent of chat recovery. The caller reports startup attempts separately.
@@ -86,7 +96,20 @@ export async function startupRpc(
       return;
     }
     const request = pending.get(packet?.id);
-    if (!request) return;
+    // Only this helper issues requests on the socket. An uncorrelated or
+    // malformed reply cannot complete a request. Waiting for the timeout
+    // would turn a protocol error into an unlimited reconnect loop.
+    if (
+      !request ||
+      Object.hasOwn(packet, "result") === Object.hasOwn(packet, "error") ||
+      (Object.hasOwn(packet, "error") &&
+        (!Number.isInteger(packet.error?.code) ||
+          typeof packet.error?.message !== "string"))
+    ) {
+      invalidFrame = true;
+      socket.terminate();
+      return;
+    }
     clearTimeout(request.timer);
     pending.delete(packet.id);
     request.resolve(packet);
@@ -115,7 +138,14 @@ export async function startupRpc(
       clientInfo,
       capabilities: { experimentalApi: true, explicitGatewayOauth: true },
     });
-    if (init.error) throw new Error("Startup initialization rejected");
+    if (init.error) {
+      // No account operation has been sent yet, even during sign-out.
+      if (transientStartupError(init.error))
+        throw new StartupConnectionError(
+          "Temporary startup initialization failure",
+        );
+      throw new Error("Startup initialization rejected");
+    }
     send({ method: "initialized" });
     // Ordinary configRequirements/read lacks the helper's appServerVersion.
     // Use the remote handshake, never the Docker image's version pin.
@@ -123,15 +153,7 @@ export async function startupRpc(
     async function requirements() {
       const reply = await call("configRequirements/read", {});
       if (reply.error) {
-        // Preserve structured auth, policy and compatibility errors for Desktop.
-        // Retry only transient reads, using the same counter as initialize.
-        const { code, data } = reply.error;
-        if (
-          canRetryRead &&
-          ((code === -32603 && data == null) ||
-            data?.errorCode === "Timeout" ||
-            [408, 429, 500, 502, 503, 504].includes(data?.statusCode))
-        )
+        if (canRetryRead && transientStartupError(reply.error))
           throw new StartupConnectionError("Temporary startup policy failure");
         return { error: reply.error };
       }

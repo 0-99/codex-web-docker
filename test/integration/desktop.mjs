@@ -5,6 +5,7 @@ import path from "node:path";
 import net from "node:net";
 import { once } from "node:events";
 import { chromium } from "playwright";
+import { attachImage, backgroundAndRestore, checkModelImage, commandApproval } from "./composer-input.mjs";
 import { format } from "prettier";
 import {
   appServerFixture,
@@ -22,7 +23,13 @@ for (let startupRun = 1; startupRun <= 5; startupRun++)
     { timeout: 180000 },
     async (t) => {
       const appServer = await appServerFixture(t);
-      const gateway = await pairingGateway(t, appServer);
+      // Reuse all five cold starts on each CLI. The container variant also
+      // checks that image delivery works without the Web host's temp files.
+      const imageMode = { 1: "paste", 2: "drop", 5: "picker" }[startupRun];
+      const approval = startupRun === 3 || startupRun === 4
+        ? commandApproval(startupRun === 3 ? "accept" : "decline")
+        : undefined;
+      const gateway = await pairingGateway(t, appServer, { approval });
       const seedSocket = await appServer.connect();
       appServer.cleanup(() => seedSocket.terminate());
       const seed = rpcSocket(seedSocket);
@@ -265,15 +272,22 @@ for (let startupRun = 1; startupRun <= 5; startupRun++)
         await composer.fill(
           "Continue the saved conversation in the real browser.",
         );
+        const color = imageMode && await attachImage(page, composer, imageMode);
         // Use the real mobile Send action. Its actionability check also lets
         // the handler above dismiss a late model promotion before submitting.
         await page.getByRole("button", { name: "Send", exact: true }).click();
+        await approval?.answer(page);
         await page
           .getByText("CI assistant response 2", { exact: true })
           .first()
           .waitFor({ timeout: 30000 });
         assert.equal(appServer.model.requests.length, 2);
+        if (color) await checkModelImage(page, appServer.model.requests[1], color);
         await composer.fill("Draft retained across mobile resizing");
+        if (startupRun === 5) {
+          await backgroundAndRestore(page);
+          assert.equal(await composer.innerText(), "Draft retained across mobile resizing");
+        }
         await appServer.stop();
         await page.locator("#codex-web-status").waitFor({ state: "visible" });
         await appServer.start();
