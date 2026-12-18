@@ -1,18 +1,18 @@
 {
   "packages": {
     "codex-cli": {
-      "version": "0.178.0",
+      "version": "0.179.0",
       "container": {
         "repository": "ghcr.io/icoretech/codex-docker",
-        "digest": "sha256:b518acff588ceddcb74b042c9855e43d4325ca79cb835ac3fed5d7ce22e0b234"
+        "digest": "sha256:42f0f5322956a820774d68e627c6a39c6583cea7b4afdd60db92f2f99ed6c444"
       },
       "npm": {
         "package": "@openai/codex",
         "checksums": {
-          "darwin-arm64": "sha256-43PSpXtEyXLcgIPZ1yLlOgJ2Uox+ApHztE3mygGdvPk=",
-          "darwin-x64": "sha256-yjilmcxse2VDrZxgbsAeThAxgnnoRJnoQuweG9x/9Fw=",
-          "linux-arm64": "sha256-Y0sjXO1PIXNEujo6PW7SHezfQch+mg9ZR3rofJM1lQ0=",
-          "linux-x64": "sha256-jlvcFaMxsUPhw1hjr4VfKcHUINl9VUiQaqQSoLowWO8="
+          "darwin-arm64": "sha256-CHfCfIcqYsLt30X31VZT/qZ4YIxlv1g5NFChHVTq+T8=",
+          "darwin-x64": "sha256-Q14s/WOl5QACFjKR+FzAZS/WiRvt6AUcY0+r1oXK8Co=",
+          "linux-arm64": "sha256-inEvjSbxCIUfR8bAroTWmSsuiFv173dUMngkImMHwjM=",
+          "linux-x64": "sha256-0whGpOxM9hdoh5NrIEr3zyElwGhplYGUhWpMxdCOSBA="
         }
       }
     }

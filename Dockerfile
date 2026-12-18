@@ -115,7 +115,7 @@ CMD ["node", "src/server/main.js", "--host", "0.0.0.0", "--port", "8214"]
 # Keep the existing, CLI-free runtime as Docker's default final stage. The
 # combined target is built explicitly with --target all-in-one.
 # The updater syncs this source image and CODEX_CLI_VERSION from dependency-pins.json.
-FROM ghcr.io/icoretech/codex-docker:0.178.0@sha256:b518acff588ceddcb74b042c9855e43d4325ca79cb835ac3fed5d7ce22e0b234 AS cli
+FROM ghcr.io/icoretech/codex-docker:0.179.0@sha256:42f0f5322956a820774d68e627c6a39c6583cea7b4afdd60db92f2f99ed6c444 AS cli
 
 FROM runtime AS all-in-one
 
@@ -144,7 +144,7 @@ COPY --chmod=0555 docker/all-in-one-cli.sh /opt/cli-bin/codex
 COPY --chmod=0555 docker/all-in-one-cli.sh /opt/cli-bin/codex-bootstrap
 COPY --chmod=0555 docker/all-in-one-entrypoint.sh /opt/codex-web/docker/all-in-one-entrypoint.sh
 
-ARG CODEX_CLI_VERSION=0.178.0
+ARG CODEX_CLI_VERSION=0.179.0
 RUN test "$(codex --version)" = "codex-cli ${CODEX_CLI_VERSION}"
 
 ENV PATH="/opt/cli-bin:${PATH}" CODEX_ALL_IN_ONE=1 CODEX_WEB_MIGRATIONS_DIR=/data/codex-web CODEX_HOME=/home/node/.codex-cli \
