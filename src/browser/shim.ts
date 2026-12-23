@@ -443,17 +443,6 @@ function isUnhandledAddWorkspaceRootOptionMessage(value: unknown): value is {
   );
 }
 
-function isOpenInBrowserMessage(value: unknown): value is {
-  type: "open-in-browser";
-  url: string;
-} {
-  return (
-    isRecord(value) &&
-    value.type === "open-in-browser" &&
-    typeof value.url === "string"
-  );
-}
-
 function requestWorkspaceDirectoryEntries(
   directoryPath: string | null,
 ): Promise<WorkspaceDirectoryEntries> {
@@ -509,6 +498,10 @@ window.__ELECTRON_SHIM__ = ((): ElectronShimState => {
       // Only the native dialog needs a browser implementation in this tab.
       const workspace = services.desktopWorkspace;
       const attachments = services.fileAttachments;
+      const desktopWindow = services.desktopWindow;
+      const openLink = async ({ url }: { url: string }): Promise<void> => {
+        window.open(url, "_blank", "noopener,noreferrer");
+      };
       const pickDirectory = () =>
         openSelectWorkspaceRootDialog({
           listDirectory: requestWorkspaceDirectoryEntries,
@@ -547,6 +540,17 @@ window.__ELECTRON_SHIM__ = ((): ElectronShimState => {
               },
             })
           : workspace,
+        // The Desktop bundle now uses this service for external links. Keep
+        // the other host methods (including non-enumerable RPC methods) intact.
+        desktopWindow:
+          typeof desktopWindow === "function" || isRecord(desktopWindow)
+            ? new Proxy(desktopWindow, {
+                get(target, key) {
+                  if (key === "openLink") return openLink;
+                  return Reflect.get(target, key);
+                },
+              })
+            : { openLink },
         clipboard: {
           async readText(): Promise<string> {
             return navigator.clipboard.readText();
@@ -646,12 +650,6 @@ export const ipcRenderer = {
         ]);
         return Promise.resolve(undefined);
       }
-      if (isOpenInBrowserMessage(args[0])) {
-        window.open(args[0].url, "_blank", "noopener,noreferrer");
-        // Forwarding this request would also open Desktop's browser panel.
-        return Promise.resolve();
-      }
-
       if (isLocalFilePickerMessage(args[0])) {
         return handleLocalFilePickerMessage(args[0]);
       }

@@ -36,6 +36,29 @@ function rpcCount(gateway, method) {
   ).length;
 }
 
+// Scope the trace to the sidebar click, not the earlier successful load.
+function summarizeSidebarRpc(traffic, expectedThreadId, since) {
+  return traffic.flatMap((entry, index) => {
+    const { direction, message, at } = entry;
+    if (direction !== "request" || !message.method?.startsWith("thread/")) return [];
+    const reply = message.id === undefined ? undefined : traffic.slice(index + 1).find(
+      (candidate) => candidate.direction === "response" && candidate.message.id === message.id,
+    );
+    const result = reply?.message.result;
+    return [{
+      method: message.method,
+      afterClickMs: at - since,
+      expectedThread: typeof message.params?.threadId === "string"
+        ? message.params.threadId === expectedThreadId : null,
+      responseMs: reply ? reply.at - at : null,
+      errorCode: reply?.message.error?.code ?? null,
+      resultKeys: result && typeof result === "object" ? Object.keys(result) : [],
+      // The isolated model emits this marker; never log raw RPC response bodies.
+      containsSavedReply: reply ? JSON.stringify(result ?? null).includes("CI assistant response 1") : null,
+    }];
+  });
+}
+
 function listedThreadIds(listing) {
   const rows = listing.data ?? listing.threads;
   assert.ok(Array.isArray(rows), `Unexpected thread/list shape: ${Object.keys(listing).join(",")}`);
@@ -85,6 +108,9 @@ async function finishOnboarding(page, mainVisible) {
   throw new Error("Optional onboarding did not reach the main surface");
 }
 
+const externalLink = "https://external-link.invalid/ci-link";
+const externalLinkLabel = "CI external link";
+
 const coldStarts = Number(process.env.CODEX_TEST_RUNTIME_COLD_STARTS ?? 1);
 assert.ok(Number.isInteger(coldStarts) && coldStarts >= 1 && coldStarts <= 5);
 
@@ -102,7 +128,10 @@ async function verifyRuntime(t, coldStart) {
   assert.ok(image && anchor, "Set the built Web image and isolated network anchor");
   // A real CLI MCP handshake that exceeds its startup deadline must not leave
   // either chat permanently pending after the thread RPC completes.
-  const server = await appServerFixture(t, { slowMcp: true });
+  const server = await appServerFixture(t, {
+    slowMcp: true,
+    firstResponseSuffix: coldStart === 1 ? `\n\n[${externalLinkLabel}](${externalLink})` : "",
+  });
   const gateway = await pairingGateway(t, server, {
     // Match the observed slow start window while retaining real CLI replies.
     delayMethods: { "thread/start": 25_000, "thread/read": 500 },
@@ -221,9 +250,33 @@ async function verifyRuntime(t, coldStart) {
         ${marker}`),
     });
   });
+  // Intercept the first request of the new tab at context scope; no external
+  // network access is needed and the real rendered link still drives navigation.
+  if (coldStart === 1) await context.route(externalLink, (route) => route.fulfill({
+    contentType: "text/html",
+    body: "<h1>CI external link destination</h1>",
+  }));
   const page = await context.newPage();
   await page.addInitScript(() => {
     window.__CODEX_CI_NAVIGATIONS__ = [];
+    window.__CODEX_CI_SIDEBAR_CLICKS__ = null;
+    window.__CODEX_CI_DESCRIBE_TARGET__ = (element) => element instanceof Element ? {
+      tag: element.tagName,
+      role: element.getAttribute("role"),
+      href: element.getAttribute("href"),
+      threadId: element.getAttribute("data-thread-id"),
+      disabled: element.getAttribute("aria-disabled") ?? (element.matches(":disabled") ? "true" : null),
+      text: (element.textContent ?? "").trim().slice(0, 120),
+    } : null;
+    document.addEventListener("click", (event) => {
+      const clicks = window.__CODEX_CI_SIDEBAR_CLICKS__;
+      if (!Array.isArray(clicks) || clicks.length >= 8) return;
+      clicks.push({
+        trusted: event.isTrusted,
+        path: event.composedPath().filter((element) => element instanceof Element)
+          .slice(0, 7).map(window.__CODEX_CI_DESCRIBE_TARGET__),
+      });
+    }, true);
     window.addEventListener("message", ({ data }) => {
       if (data?.type === "navigate-to-route") window.__CODEX_CI_NAVIGATIONS__.push(data.path);
     });
@@ -241,6 +294,27 @@ async function verifyRuntime(t, coldStart) {
   let startsAfterNewClick = null;
   let persistedAfterCount = null;
   let stage = "open initial deep link";
+  let sidebarReopen = null;
+  let sidebarResult = null;
+  page.on("framenavigated", (frame) => {
+    if (sidebarReopen && !sidebarResult && frame === page.mainFrame()) {
+      sidebarReopen.frameUrls.push(frame.url());
+    }
+  });
+  const captureSidebarReopen = async () => {
+    if (!sidebarReopen) return null;
+    const { rpcStart, clickedAt, ...details } = sidebarReopen;
+    const browser = await page.evaluate(() => ({
+      clicks: window.__CODEX_CI_SIDEBAR_CLICKS__,
+      navigations: window.__CODEX_CI_NAVIGATIONS__,
+      url: location.href,
+    })).catch(() => null);
+    return {
+      ...details,
+      browser,
+      rpc: summarizeSidebarRpc(gateway.traffic.slice(rpcStart), threadId, clickedAt),
+    };
+  };
   try {
     const savedResponse = page.getByText("CI assistant response 1", { exact: true }).first();
     const threadLink = page.locator(`[href*="${threadId}"], [data-thread-id="${threadId}"]`).first();
@@ -292,11 +366,47 @@ async function verifyRuntime(t, coldStart) {
     await dismissDialogs(page);
     await until(async () => (await threadLink.isVisible()) || (await threadTitle.isVisible()), "saved chat in sidebar", 45_000);
     await dismissDialogs(page);
-    if (await threadLink.isVisible()) await threadLink.click();
-    else await threadTitle.click();
+    const byId = await threadLink.isVisible();
+    const sidebarTarget = byId ? threadLink : threadTitle;
+    const selected = await sidebarTarget.evaluate((element) => {
+      window.__CODEX_CI_SIDEBAR_CLICKS__ = [];
+      const describe = window.__CODEX_CI_DESCRIBE_TARGET__;
+      return {
+        element: describe(element),
+        clickableAncestor: describe(element.closest('a,button,[role="button"],[role="link"],[data-thread-id]')),
+      };
+    }, null, { timeout: 2000 }).catch(() => null);
+    sidebarReopen = {
+      selector: byId ? "thread-id" : "thread-title",
+      selected,
+      urlBefore: page.url(),
+      rpcStart: gateway.traffic.length,
+      clickedAt: Date.now(),
+      frameUrls: [],
+    };
+    await sidebarTarget.click();
+    sidebarReopen.urlAfterClick = page.url();
     await page.getByText("CI assistant response 1", { exact: true }).first().waitFor();
+    sidebarResult = await captureSidebarReopen();
+    console.log("Saved chat reopen:", JSON.stringify(sidebarResult));
     await dismissDialogs(page);
     if (coldStart === 1) {
+      stage = "open external link in saved chat";
+      const chatUrl = page.url();
+      const openPages = context.pages().length;
+      const [linkPage] = await Promise.all([
+        context.waitForEvent("page", { timeout: 15000 }),
+        page.getByRole("link", { name: externalLinkLabel, exact: true }).click(),
+      ]);
+      await linkPage.getByRole("heading", { name: "CI external link destination" }).waitFor({ timeout: 15000 });
+      assert.equal(linkPage.url(), externalLink);
+      assert.equal(context.pages().length, openPages + 1, "exactly one new tab opens");
+      assert.equal(await linkPage.evaluate(() => window.opener === null), true, "external tab has no opener");
+      assert.equal(page.url(), chatUrl, "opening a link does not navigate away from the chat");
+      await linkPage.close();
+      await page.bringToFront();
+      await savedResponse.waitFor();
+
       // A service-only test cannot tell when Desktop moves the menu action
       // to another native API. Exercise the shipped entry point and cancel
       // so the normal chat assertions also cover the draft after dismissal.
@@ -367,16 +477,17 @@ async function verifyRuntime(t, coldStart) {
     await fs.mkdir(directory, { recursive: true });
     const visibleText = await page.locator("body").innerText().catch(() => "unavailable");
     const navigations = await page.evaluate(() => window.__CODEX_CI_NAVIGATIONS__ ?? []).catch(() => []);
+    const sidebarDiagnostic = sidebarResult ?? await captureSidebarReopen();
     const artifact = path.join(directory, `runtime-cold-start-${coldStart}`);
     const captures = await Promise.allSettled([
       page.screenshot({ path: `${artifact}.png`, fullPage: true }),
       page.content().then((html) => fs.writeFile(`${artifact}.html`, html)),
-      fs.writeFile(`${artifact}.json`, JSON.stringify({ stage, url: page.url(), visibleText, navigations }, null, 2)),
+      fs.writeFile(`${artifact}.json`, JSON.stringify({ stage, url: page.url(), visibleText, navigations, sidebarReopen: sidebarDiagnostic }, null, 2)),
     ]);
     for (const capture of captures) {
       if (capture.status === "rejected") console.log(`Could not capture browser diagnostic: ${capture.reason}`);
     }
-    console.log(JSON.stringify({ stage, url: page.url(), visibleText: visibleText.slice(0, 4000), navigations }));
+    console.log(JSON.stringify({ stage, url: page.url(), visibleText: visibleText.slice(0, 4000), navigations, sidebarReopen: sidebarDiagnostic }));
     const methods = gateway.traffic
       .filter(({ direction }) => direction === "request")
       .map(({ message }) => message.method);
