@@ -207,6 +207,7 @@ export async function modelServer({
   host = "127.0.0.1",
   toolCallAt = null,
   accountRouting,
+  firstResponseSuffix = "",
 } = {}) {
   const requests = [];
   const server = http.createServer(async (request, response) => {
@@ -240,7 +241,7 @@ export async function modelServer({
       return;
     }
     requests.push(JSON.parse(body));
-    const text = `CI assistant response ${requests.length}`;
+    const text = `CI assistant response ${requests.length}${requests.length === 1 ? firstResponseSuffix : ""}`;
     const toolCall = requests.length === toolCallAt;
     const item = toolCall
       ? {
@@ -365,7 +366,7 @@ export function isolatedCliPath() {
 
 export async function appServerFixture(
   t,
-  { chatgptAuth, accountRouting, slowMcp = false } = {},
+  { chatgptAuth, accountRouting, slowMcp = false, firstResponseSuffix } = {},
 ) {
   const binary = isolatedCliPath();
   await fs.mkdir("scratch", { recursive: true });
@@ -378,7 +379,7 @@ export async function appServerFixture(
   const workspace = path.join(directory, "workspace");
   await fs.mkdir(codexHome);
   await fs.mkdir(workspace);
-  const model = await modelServer({ accountRouting });
+  const model = await modelServer({ accountRouting, firstResponseSuffix });
   cleanup(() => model.close());
   await fs.writeFile(
     path.join(codexHome, "auth.json"),

@@ -85,6 +85,9 @@ async function finishOnboarding(page, mainVisible) {
   throw new Error("Optional onboarding did not reach the main surface");
 }
 
+const externalLink = "https://external-link.invalid/ci-link";
+const externalLinkLabel = "CI external link";
+
 const coldStarts = Number(process.env.CODEX_TEST_RUNTIME_COLD_STARTS ?? 1);
 assert.ok(Number.isInteger(coldStarts) && coldStarts >= 1 && coldStarts <= 5);
 
@@ -102,7 +105,10 @@ async function verifyRuntime(t, coldStart) {
   assert.ok(image && anchor, "Set the built Web image and isolated network anchor");
   // A real CLI MCP handshake that exceeds its startup deadline must not leave
   // either chat permanently pending after the thread RPC completes.
-  const server = await appServerFixture(t, { slowMcp: true });
+  const server = await appServerFixture(t, {
+    slowMcp: true,
+    firstResponseSuffix: coldStart === 1 ? `\n\n[${externalLinkLabel}](${externalLink})` : "",
+  });
   const gateway = await pairingGateway(t, server, {
     // Match the observed slow start window while retaining real CLI replies.
     delayMethods: { "thread/start": 25_000, "thread/read": 500 },
@@ -221,6 +227,12 @@ async function verifyRuntime(t, coldStart) {
         ${marker}`),
     });
   });
+  // Intercept the first request of the new tab at context scope; no external
+  // network access is needed and the real rendered link still drives navigation.
+  if (coldStart === 1) await context.route(externalLink, (route) => route.fulfill({
+    contentType: "text/html",
+    body: "<h1>CI external link destination</h1>",
+  }));
   const page = await context.newPage();
   await page.addInitScript(() => {
     window.__CODEX_CI_NAVIGATIONS__ = [];
@@ -297,6 +309,22 @@ async function verifyRuntime(t, coldStart) {
     await page.getByText("CI assistant response 1", { exact: true }).first().waitFor();
     await dismissDialogs(page);
     if (coldStart === 1) {
+      stage = "open external link in saved chat";
+      const chatUrl = page.url();
+      const openPages = context.pages().length;
+      const [linkPage] = await Promise.all([
+        context.waitForEvent("page", { timeout: 15000 }),
+        page.getByRole("link", { name: externalLinkLabel, exact: true }).click(),
+      ]);
+      await linkPage.getByRole("heading", { name: "CI external link destination" }).waitFor({ timeout: 15000 });
+      assert.equal(linkPage.url(), externalLink);
+      assert.equal(context.pages().length, openPages + 1, "exactly one new tab opens");
+      assert.equal(await linkPage.evaluate(() => window.opener === null), true, "external tab has no opener");
+      assert.equal(page.url(), chatUrl, "opening a link does not navigate away from the chat");
+      await linkPage.close();
+      await page.bringToFront();
+      await savedResponse.waitFor();
+
       // A service-only test cannot tell when Desktop moves the menu action
       // to another native API. Exercise the shipped entry point and cancel
       // so the normal chat assertions also cover the draft after dismissal.
