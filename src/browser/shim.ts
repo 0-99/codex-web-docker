@@ -443,17 +443,6 @@ function isUnhandledAddWorkspaceRootOptionMessage(value: unknown): value is {
   );
 }
 
-function isOpenInBrowserMessage(value: unknown): value is {
-  type: "open-in-browser";
-  url: string;
-} {
-  return (
-    isRecord(value) &&
-    value.type === "open-in-browser" &&
-    typeof value.url === "string"
-  );
-}
-
 function requestWorkspaceDirectoryEntries(
   directoryPath: string | null,
 ): Promise<WorkspaceDirectoryEntries> {
@@ -661,13 +650,6 @@ export const ipcRenderer = {
         ]);
         return Promise.resolve(undefined);
       }
-      // Legacy bundle compatibility: newer bundles call desktopWindow.openLink.
-      if (isOpenInBrowserMessage(args[0])) {
-        window.open(args[0].url, "_blank", "noopener,noreferrer");
-        // Forwarding this request would also open Desktop's browser panel.
-        return Promise.resolve();
-      }
-
       if (isLocalFilePickerMessage(args[0])) {
         return handleLocalFilePickerMessage(args[0]);
       }
