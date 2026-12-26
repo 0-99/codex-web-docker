@@ -259,24 +259,33 @@ async function verifyRuntime(t, coldStart) {
   const page = await context.newPage();
   await page.addInitScript(() => {
     window.__CODEX_CI_NAVIGATIONS__ = [];
-    window.__CODEX_CI_SIDEBAR_CLICKS__ = null;
+    window.__CODEX_CI_SIDEBAR_EVENTS__ = null;
     window.__CODEX_CI_DESCRIBE_TARGET__ = (element) => element instanceof Element ? {
       tag: element.tagName,
       role: element.getAttribute("role"),
       href: element.getAttribute("href"),
-      threadId: element.getAttribute("data-thread-id"),
+      threadId: element.getAttribute("data-app-action-sidebar-thread-id") ?? element.getAttribute("data-thread-id"),
       disabled: element.getAttribute("aria-disabled") ?? (element.matches(":disabled") ? "true" : null),
       text: (element.textContent ?? "").trim().slice(0, 120),
     } : null;
-    document.addEventListener("click", (event) => {
-      const clicks = window.__CODEX_CI_SIDEBAR_CLICKS__;
-      if (!Array.isArray(clicks) || clicks.length >= 8) return;
-      clicks.push({
-        trusted: event.isTrusted,
-        path: event.composedPath().filter((element) => element instanceof Element)
-          .slice(0, 7).map(window.__CODEX_CI_DESCRIBE_TARGET__),
-      });
-    }, true);
+    // A detached press target can suppress click even when Playwright finishes
+    // the action. Record both endpoints before the application handles them.
+    let pressed;
+    for (const type of ["pointerdown", "pointerup", "pointercancel", "click"]) {
+      document.addEventListener(type, (event) => {
+        const events = window.__CODEX_CI_SIDEBAR_EVENTS__;
+        if (!events || events.length >= 16) return;
+        if (type === "pointerdown") pressed = event.target;
+        events.push({
+          type,
+          trusted: event.isTrusted,
+          sameTarget: pressed === event.target,
+          pressTargetConnected: pressed?.isConnected,
+          target: window.__CODEX_CI_DESCRIBE_TARGET__(event.target),
+          row: event.target.closest("[data-app-action-sidebar-thread-id]")?.dataset.appActionSidebarThreadId,
+        });
+      }, true);
+    }
     window.addEventListener("message", ({ data }) => {
       if (data?.type === "navigate-to-route") window.__CODEX_CI_NAVIGATIONS__.push(data.path);
     });
@@ -305,7 +314,7 @@ async function verifyRuntime(t, coldStart) {
     if (!sidebarReopen) return null;
     const { rpcStart, clickedAt, ...details } = sidebarReopen;
     const browser = await page.evaluate(() => ({
-      clicks: window.__CODEX_CI_SIDEBAR_CLICKS__,
+      events: window.__CODEX_CI_SIDEBAR_EVENTS__,
       navigations: window.__CODEX_CI_NAVIGATIONS__,
       url: location.href,
     })).catch(() => null);
@@ -317,10 +326,12 @@ async function verifyRuntime(t, coldStart) {
   };
   try {
     const savedResponse = page.getByText("CI assistant response 1", { exact: true }).first();
-    const threadLink = page.locator(`[href*="${threadId}"], [data-thread-id="${threadId}"]`).first();
-    const threadTitle = page.getByText("Create the saved CI conversation.", { exact: false }).first();
-    const mainVisible = async () => (await savedResponse.isVisible()) ||
-      (await threadLink.isVisible()) || (await threadTitle.isVisible());
+    const threadRow = page.locator(`[data-app-action-sidebar-thread-id="local:${threadId}"]`);
+    // Overflow measurement can change the marquee's React key and replace the
+    // pressed title before pointerup. Both the center and left inset hit that
+    // subtree, so click the row itself in its top padding.
+    const clickThreadRow = () => threadRow.click({ position: { x: 24, y: 2 } });
+    const mainVisible = async () => (await savedResponse.isVisible()) || (await threadRow.isVisible());
     await page.goto(`${base}thread/${threadId}`);
     await until(async () =>
       (await page.getByText("CI assistant response 1", { exact: true }).first().isVisible()) ||
@@ -355,8 +366,7 @@ async function verifyRuntime(t, coldStart) {
     // Select the real sidebar entry only after the main surface is ready.
     if (!(await savedResponse.isVisible())) {
       await dismissDialogs(page);
-      if (await threadLink.isVisible()) await threadLink.click();
-      else await threadTitle.click();
+      await clickThreadRow();
     }
     await savedResponse.waitFor();
 
@@ -364,29 +374,23 @@ async function verifyRuntime(t, coldStart) {
     stage = "select saved thread in sidebar";
     await page.goto(base);
     await dismissDialogs(page);
-    await until(async () => (await threadLink.isVisible()) || (await threadTitle.isVisible()), "saved chat in sidebar", 45_000);
+    await threadRow.waitFor();
     await dismissDialogs(page);
-    const byId = await threadLink.isVisible();
-    const sidebarTarget = byId ? threadLink : threadTitle;
-    const selected = await sidebarTarget.evaluate((element) => {
-      window.__CODEX_CI_SIDEBAR_CLICKS__ = [];
-      const describe = window.__CODEX_CI_DESCRIBE_TARGET__;
-      return {
-        element: describe(element),
-        clickableAncestor: describe(element.closest('a,button,[role="button"],[role="link"],[data-thread-id]')),
-      };
+    const selected = await threadRow.evaluate((element) => {
+      window.__CODEX_CI_SIDEBAR_EVENTS__ = [];
+      return window.__CODEX_CI_DESCRIBE_TARGET__(element);
     }, null, { timeout: 2000 }).catch(() => null);
     sidebarReopen = {
-      selector: byId ? "thread-id" : "thread-title",
+      selector: "thread-row",
       selected,
       urlBefore: page.url(),
       rpcStart: gateway.traffic.length,
       clickedAt: Date.now(),
       frameUrls: [],
     };
-    await sidebarTarget.click();
+    await clickThreadRow();
     sidebarReopen.urlAfterClick = page.url();
-    await page.getByText("CI assistant response 1", { exact: true }).first().waitFor();
+    await savedResponse.waitFor();
     sidebarResult = await captureSidebarReopen();
     console.log("Saved chat reopen:", JSON.stringify(sidebarResult));
     await dismissDialogs(page);
