@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import http from "node:http";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -7,6 +9,99 @@ import { chromium } from "playwright";
 import { backgroundAndRestore } from "./composer-input.mjs";
 import electron from "../../src/server/electron/index.js";
 import { startIpcBridgeServer } from "../../src/server/main.js";
+
+// Run Desktop's own progress request without booting an authenticated host.
+// Both project and regular conversations use this transport after obtaining
+// an upload URL. Replace only the destination with a loopback blob store.
+async function checkChatGptUploads(t, page, choose, selection) {
+  const bundle = await fs.readFile(
+    "scratch/asar/.vite/build/early-bootstrap-916-acea3364d7c16253.js",
+    "utf8",
+  );
+  const method = bundle.match(
+    /^        performProgressRequest\(\{[\s\S]*?^        \}$/m,
+  );
+  assert.ok(method, "Review Desktop's upload transport after an upgrade");
+  const host = Function(`return ({${method[0]}})`)();
+  host.options = { applicationNetwork: electron.net };
+
+  const received = [];
+  const server = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    received.push([
+      req.method,
+      req.headers["content-type"],
+      Buffer.concat(chunks),
+    ]);
+    res.writeHead(201);
+    res.end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  const png = Buffer.from(
+    await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      return canvas.toDataURL().split(",")[1];
+    }),
+    "base64",
+  );
+  const picked = [
+    { name: "test.png", mimeType: "image/png", buffer: png },
+    { name: "test.txt", mimeType: "text/plain", buffer: Buffer.from("Grüße") },
+  ];
+  await (await choose({})).setFiles(picked);
+  const files = await selection();
+  t.after(() => Promise.all(files.map((file) => fs.unlink(file.fsPath))));
+  assert.deepEqual(
+    files.map((file) => file.label),
+    picked.map((file) => file.name),
+  );
+
+  // Pasted images have no native path. Model the renderer's byte fallback
+  // separately from the picker, which returns Web-host file descriptors.
+  const pasted = await page.evaluate(
+    async (bytes) => {
+      const data = new DataTransfer();
+      data.items.add(
+        new File([new Uint8Array(bytes)], "paste.png", { type: "image/png" }),
+      );
+      const event = new ClipboardEvent("paste", { clipboardData: data });
+      const file = event.clipboardData.files[0];
+      if (window.electronBridge.getPathForFile(file) !== null)
+        throw new Error("Unexpected native clipboard path");
+      return Array.from(new Uint8Array(await file.arrayBuffer()));
+    },
+    [...png],
+  );
+
+  const bodies = await Promise.all(
+    files.map((file) => fs.readFile(file.fsPath)),
+  );
+  bodies.push(Buffer.from(pasted));
+  for (const [index, body] of bodies.entries()) {
+    const { mimeType, buffer } = picked[index] ?? picked[0];
+    const progress = [];
+    const response = await host.performProgressRequest({
+      resolvedUrl: `http://127.0.0.1:${server.address().port}/blob`,
+      method: "PUT",
+      body: new Uint8Array(body),
+      headers: { "Content-Type": mimeType },
+      signal: new AbortController().signal,
+      onUploadProgress: (event) => progress.push(event),
+    });
+    assert.equal(response.status, 201);
+    assert.deepEqual(received[index], ["PUT", mimeType, buffer]);
+    assert.deepEqual(progress.at(-1), {
+      loaded: buffer.length,
+      total: buffer.length,
+    });
+  }
+  assert.equal(received.length, 3);
+}
 
 // Exercise the shipped preload with the actual upload and preview routes.
 // Keep the browser local and isolate the service from onboarding and the CLI.
@@ -173,6 +268,8 @@ for (const basePath of ["/", "/ci/nested/"]) {
         );
         await fs.unlink(file.fsPath);
       }
+
+      await checkChatGptUploads(t, page, choose, selection);
 
       // Desktop classifies picker results by fsPath before consulting the
       // display label. Exercise its shipped classifier so a format change in
