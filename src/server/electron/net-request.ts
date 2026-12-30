@@ -24,6 +24,7 @@ export class NetRequest extends Writable {
   private readonly options: RequestOptions;
   private readonly url: URL;
   private response?: Readable;
+  private uploadBytes = 0;
   private headersSent = false;
   private redirectPending = false;
   private redirectAllowed = false;
@@ -93,6 +94,18 @@ export class NetRequest extends Writable {
     });
   }
 
+  // Desktop reads the final snapshot synchronously in its response handler.
+  // Fetch exposes no incremental upload counts, so report the buffered size
+  // only once a response arrives. The body itself can already be released.
+  getUploadProgress() {
+    return {
+      started: this.uploadBytes > 0,
+      active: this.uploadBytes > 0 && !this.response && !this.destroyed,
+      current: this.response ? this.uploadBytes : 0,
+      total: this.uploadBytes,
+    };
+  }
+
   abort(): void {
     if (this.destroyed) return;
     this.destroy();
@@ -125,6 +138,7 @@ export class NetRequest extends Writable {
     let url = this.url;
     let method = (this.options.method ?? "GET").toUpperCase();
     let body = this.chunks.length ? Buffer.concat(this.chunks) : undefined;
+    this.uploadBytes = body?.byteLength ?? 0;
     this.chunks.length = 0;
     const redirect = this.options.redirect ?? "follow";
     for (let redirects = 0; !this.destroyed; redirects++) {
