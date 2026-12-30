@@ -405,6 +405,17 @@ module IDs in the test. The built-image test also opens the actual composer
 menu and cancels the picker before sending a message. Keep this check even
 if the service tests pass, since Desktop may change how the menu calls it.
 
+Regular and project ChatGPT chats share Desktop's `performProgressRequest`
+upload path (#38). Its response handler calls `getUploadProgress()` before
+reading the response. If the Electron shim lacks this method, even HTTP 201
+can surface as an upload failure. When upgrading Desktop, check the bundled
+handler against `src/server/electron/net-request.ts` and update the bundle
+path and method extraction in `checkChatGptUploads` if they change.
+
+The loopback test checks the uploaded bytes, final progress and HTTP response
+for picked PNG and TXT files and a simulated clipboard image. In both chat
+types, also verify signed-in file selection and OS clipboard paste manually.
+
 ### Composer and protocol regressions
 
 The five existing Desktop cold starts also exercise image paste, drop and
