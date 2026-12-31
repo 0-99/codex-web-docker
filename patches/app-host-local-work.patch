@@ -1,0 +1,13 @@
+--- a/.vite/build/early-bootstrap-916-acea3364d7c16253.js
++++ b/.vite/build/early-bootstrap-916-acea3364d7c16253.js
+@@ -25513,6 +25513,10 @@
+             this.start());
+         }
+         start() {
++          // Stop before registration, including on reconnect. Exiting a
++          // spawned helper instead would trigger Desktop's retry loop.
++          if (process.env.CODEX_WEB_LOCAL_WORK === "0")
++            return this.setEnabled(!1);
+           if (
+             this.clearingRegistrations ||
+             ((this.enabled = !0),

@@ -390,6 +390,13 @@ Keep the post-initialize faults and gateway challenge in that fixture. Check
 that Desktop still validates the sign-in destination before the Web handoff,
 clears it after login and never opens a second helper on policy failure.
 
+For Local Work, compare Desktop's Linux executor arguments, registry URL and
+`CODEX_TPP_LOCAL_EXECUTOR_CLI_PATH` lookup with `docker/local-work-executor.mjs`.
+Review new flags before accepting them because `process/spawn` runs outside
+the Codex sandbox. Check that `app-host-local-work.patch` still gates startup
+before registration. Run `node --test test/local-work.test.mjs` after preparing
+Desktop and check the pinned CLI's process notifications on upgrade.
+
 Review the numbered startup and onboarding chunks in `test/integration/desktop.mjs`
 and `test/integration/runtime-image.mjs` together. Preserve the real onboarding
 decision and the negative control for early navigation when moving the probes.

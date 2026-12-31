@@ -86,6 +86,7 @@ ENV NODE_ENV=production \
     CODEX_WEB_DISABLE_INTERNAL_APP_MCP=1 \
     CODEX_WEB_BASE_PATH=/ \
     CODEX_APP_SERVER_RECONNECT_FAILURE_ACTION=terminate-parent \
+    CODEX_TPP_LOCAL_EXECUTOR_CLI_PATH=/opt/codex-web/docker/local-work-executor.mjs \
     CODEX_CLI_PATH=/opt/codex-web/docker/codex-app-server-proxy.mjs
 
 LABEL org.opencontainers.image.source="https://github.com/0-99/codex-web-docker" \

@@ -2,7 +2,7 @@
 
 import process from "node:process";
 import readline from "node:readline";
-import net from "node:net";
+import { appServerConnection } from "./app-server-connection.mjs";
 import { appendFileSync } from "node:fs";
 import { WebSocket } from "ws";
 import { randomUUID } from "node:crypto";
@@ -38,40 +38,8 @@ function parseInvocation(argv) {
   return args.slice(1);
 }
 
-function appServerConnection() {
-  const configuredUrl = process.env.CODEX_APP_SERVER_URL?.trim();
-  if (!configuredUrl) {
-    fail("CODEX_APP_SERVER_URL must be set");
-  }
-
-  if (configuredUrl.startsWith("unix://")) {
-    const socketPath = configuredUrl.slice("unix://".length);
-    if (!socketPath.startsWith("/")) {
-      fail("a unix:// endpoint must contain an absolute socket path");
-    }
-    return {
-      options: {
-        createConnection: () => net.createConnection(socketPath),
-      },
-      url: "ws://localhost/rpc",
-    };
-  }
-
-  let parsedUrl;
-  try {
-    parsedUrl = new URL(configuredUrl);
-  } catch {
-    fail("CODEX_APP_SERVER_URL is not a valid URL");
-  }
-
-  if (parsedUrl.protocol !== "ws:" && parsedUrl.protocol !== "wss:") {
-    fail("CODEX_APP_SERVER_URL must use unix://, ws://, or wss://");
-  }
-  return { options: {}, url: configuredUrl };
-}
-
 const args = parseInvocation(process.argv.slice(2));
-const connection = appServerConnection();
+const connection = appServerConnection(fail);
 let policy, maxPayload, handshakeTimeout, resumeTimeout, rpcSlowMs;
 try {
   policy = retryPolicy(process.env, (message) => log(message));
