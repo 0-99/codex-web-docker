@@ -64,6 +64,15 @@ for (const service of [cli, compose.services["codex-web"]]) {
     );
   }
 }
+// The CLI reads exactly the path returned by the browser upload route.
+const web = compose.services["codex-web"];
+const uploadDir = web.environment.CODEX_WEB_UPLOAD_DIR;
+assert.equal(uploadDir, "/run/codex-uploads");
+for (const service of [web, cli]) {
+  const mount = service.volumes.find((item) => item.target === uploadDir);
+  assert.equal(mount?.source, "codex_uploads");
+  assert.equal(Boolean(mount.read_only), service === cli);
+}
 const security = cli.security_opt;
 assert.deepEqual(security, ["seccomp=unconfined", "systempaths=unconfined"]);
 const securityArgs = security.flatMap((option) => ["--security-opt", option]);
@@ -88,11 +97,13 @@ console.log(`${selected}: ${image}\nDigest: ${digest}\n${version}`);
 {
   const socket = `codex-ci-socket-${process.pid}`;
   const workspace = `codex-ci-workspace-${process.pid}`;
+  const uploads = `codex-ci-uploads-${process.pid}`;
   const daemon = `codex-ci-daemon-${process.pid}`;
   const probe = `codex-ci-cli-volume-${process.pid}`;
   for (const [name, volume] of [
     [socket, compose.volumes.codex_socket],
     [daemon, compose.volumes.codex_daemon],
+    [uploads, compose.volumes.codex_uploads],
   ]) {
     docker([
       "volume",
@@ -139,6 +150,8 @@ console.log(`${selected}: ${image}\nDigest: ${digest}\n${version}`);
       "none",
       ...securityArgs,
       ...mounts,
+      "--volume",
+      `${uploads}:${uploadDir}:ro`,
       digest,
       ...cli.command,
     ]);
@@ -156,6 +169,17 @@ console.log(`${selected}: ${image}\nDigest: ${digest}\n${version}`);
       ready,
       "Compose app-server must create its socket on the fresh tmpfs volume",
     );
+    // Keep the CLI running while a second UID 1000 container writes the
+    // attachment. Unmounting the last tmpfs user would discard the probe.
+    docker([
+      "run", "--rm", "--network", "none", "--volume", `${uploads}:${uploadDir}`,
+      "--entrypoint", "/bin/sh", digest, "-ec",
+      `umask 077; mkdir ${uploadDir}/codex-web-uploads-test; echo probe > ${uploadDir}/codex-web-uploads-test/file`,
+    ]);
+    docker([
+      "exec", probe, "/bin/sh", "-ec",
+      `grep -qx probe ${uploadDir}/codex-web-uploads-test/file && ! test -w ${uploadDir}`,
+    ]);
     // Check the alias from a separate container with the web service's mounts.
     // Merely checking inside the CLI container misses dangling cross-container links.
     docker([
@@ -182,7 +206,7 @@ console.log(`${selected}: ${image}\nDigest: ${digest}\n${version}`);
     try {
       docker(["rm", "--force", probe]);
     } catch {}
-    docker(["volume", "rm", socket, daemon, workspace]);
+    docker(["volume", "rm", socket, daemon, uploads, workspace]);
   }
 }
 

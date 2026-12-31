@@ -25,6 +25,30 @@ async function startServer(t, basePath) {
   return `http://127.0.0.1:${address.port}`;
 }
 
+test("text uploads return a path readable from the configured shared mount", async (t) => {
+  const parent = await fs.mkdtemp(path.join(os.tmpdir(), "shared-uploads-"));
+  const previous = process.env.CODEX_WEB_UPLOAD_DIR;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.CODEX_WEB_UPLOAD_DIR;
+    else process.env.CODEX_WEB_UPLOAD_DIR = previous;
+    await fs.rm(parent, { recursive: true, force: true });
+  });
+  process.env.CODEX_WEB_UPLOAD_DIR = parent;
+  const origin = await startServer(t, "/");
+  const body = new FormData();
+  body.append("files", new Blob(["CLI attachment probe"]), "probe.txt");
+  const response = await fetch(origin + "/__backend/upload", {
+    method: "POST",
+    headers: { Origin: origin },
+    body,
+  });
+  assert.equal(response.status, 200);
+  const { files: [file] } = await response.json();
+  assert.equal(file.path, file.fsPath);
+  assert.equal(path.dirname(path.dirname(file.fsPath)), parent);
+  assert.equal(await fs.readFile(file.fsPath, "utf8"), "CLI attachment probe");
+});
+
 test("serves the complete application below a configured base path", async (t) => {
   const origin = await startServer(t, "/my/example/subdir/");
   const applicationUrl = `${origin}/my/example/subdir/`;

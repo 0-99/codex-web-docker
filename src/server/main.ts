@@ -390,8 +390,14 @@ export async function startIpcBridgeServer(
     },
   });
 
+  // Non-image attachments reach the CLI by absolute path. Split containers
+  // need the same mount here, without sharing unrelated process temp files.
+  const uploadParent = process.env.CODEX_WEB_UPLOAD_DIR?.trim() || os.tmpdir();
+  if (!path.isAbsolute(uploadParent)) {
+    throw new Error("CODEX_WEB_UPLOAD_DIR must be an absolute path");
+  }
   const uploadRoot = await fs.mkdtemp(
-    path.join(os.tmpdir(), "codex-web-uploads-"),
+    path.join(uploadParent, "codex-web-uploads-"),
   );
 
   // mkdtemp is owner-only. The separate all-in-one CLI needs traversal
@@ -420,8 +426,8 @@ export async function startIpcBridgeServer(
           const uploadedPath = path.join(uploadRoot, randomUUID() + suffix);
 
           await fs.writeFile(uploadedPath, await part.toBuffer(), {
-              mode: shareUploads ? 0o640 : 0o666,
-            });
+            mode: shareUploads ? 0o640 : 0o600,
+          });
 
           yield {
             label,

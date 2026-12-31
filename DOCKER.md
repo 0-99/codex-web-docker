@@ -117,6 +117,7 @@ addition to these delays. The sequence resets after successful recovery.
 | `CODEX_APP_SERVER_RETRY_MAX_ATTEMPTS`       | `0`                           | Retries after the first attempt; `0` means unlimited                                |
 | `CODEX_APP_SERVER_RESUME_TIMEOUT_MS`        | `30000`                       | Timeout for each thread restoration                                                 |
 | `CODEX_APP_SERVER_RECONNECT_FAILURE_ACTION` | `terminate-parent` in Docker  | On finite retry exhaustion: `terminate-parent` or `exit` (only the proxy)           |
+| `CODEX_WEB_UPLOAD_DIR` | OS temporary directory | Existing absolute directory for browser uploads. Mount at the same path in the CLI for local file references. |
 | `CODEX_WEB_USER_DATA_DIR`                   | `/home/node/.codex` in Docker | Writable Electron user-data directory for web settings, state and artifact sessions |
 | `CODEX_WEB_DISABLE_INTERNAL_APP_MCP`        | `1` in Docker                 | Disables the desktop-only `codex_app` MCP integration for an external app-server    |
 | `CODEX_WEB_ALLOW_VERIFIED_LEGACY_ROUTING` | unset (disabled) | Set to exactly `1` to permit authenticated verification when `workspaceRouting` is absent; policy checks remain mandatory |
@@ -354,6 +355,22 @@ persistent account data and need no initialization container. Docker creates
 project-scoped resource names. Existing installation-specific volumes are not
 automatically reused: explicitly map their names in your deployment override
 if you want to retain existing data rather than start fresh.
+
+**Browser attachments in split deployments.** Images can travel inline, but
+a text attachment can reach the CLI as an absolute file path. For existing
+stacks, copy the `codex_uploads` volume definition and both mounts from
+[the Compose example](examples/docker-compose.yml), and set
+`CODEX_WEB_UPLOAD_DIR=/run/codex-uploads` on Web. Recreate both services
+with the updated Web image, keeping existing account and workspace volumes.
+Both processes use UID 1000. Web writes to the mount and the CLI reads it
+through a read-only mount. Do not share the entire `/tmp` directory.
+
+The example uses a 128 MiB tmpfs for **all** browser uploads combined.
+Files accumulate until the last container releases the volume. Adjust the
+size for your deployment. After both services stop, reattach any files you
+still need. To verify, upload a fresh TXT file and run
+`docker compose exec codex-cli cat '<returned fsPath>'` with its exact path.
+Older uploads in the private Web temp directory are not migrated.
 
 Only the CLI joins the outbound bridge. Its additional internal network is
 available for optional MCP/sidecar services. The frontend uses a separate
