@@ -50,6 +50,7 @@ assert.deepEqual(cli.command, [
 // Validate the actual example mounts before using them in the cross-container probe.
 for (const service of [cli, compose.services["codex-web"]]) {
   for (const [source, target] of [
+    ["codex_workspace", "/workspace"],
     ["codex_socket", "/run/codex"],
     ["codex_daemon", "/tmp/codex-daemon-1000"],
   ]) {
@@ -64,15 +65,8 @@ for (const service of [cli, compose.services["codex-web"]]) {
     );
   }
 }
-// The CLI reads exactly the path returned by the browser upload route.
-const web = compose.services["codex-web"];
-const uploadDir = web.environment.CODEX_WEB_UPLOAD_DIR;
-assert.equal(uploadDir, "/run/codex-uploads");
-for (const service of [web, cli]) {
-  const mount = service.volumes.find((item) => item.target === uploadDir);
-  assert.equal(mount?.source, "codex_uploads");
-  assert.equal(Boolean(mount.read_only), service === cli);
-}
+assert.equal(compose.services["codex-web"].environment.CODEX_WEB_UPLOAD_DIR, "/workspace");
+assert.equal(compose.volumes.codex_workspace.driver_opts?.type === "tmpfs", false);
 const security = cli.security_opt;
 assert.deepEqual(security, ["seccomp=unconfined", "systempaths=unconfined"]);
 const securityArgs = security.flatMap((option) => ["--security-opt", option]);
@@ -97,13 +91,11 @@ console.log(`${selected}: ${image}\nDigest: ${digest}\n${version}`);
 {
   const socket = `codex-ci-socket-${process.pid}`;
   const workspace = `codex-ci-workspace-${process.pid}`;
-  const uploads = `codex-ci-uploads-${process.pid}`;
   const daemon = `codex-ci-daemon-${process.pid}`;
   const probe = `codex-ci-cli-volume-${process.pid}`;
   for (const [name, volume] of [
     [socket, compose.volumes.codex_socket],
     [daemon, compose.volumes.codex_daemon],
-    [uploads, compose.volumes.codex_uploads],
   ]) {
     docker([
       "volume",
@@ -141,6 +133,13 @@ console.log(`${selected}: ${image}\nDigest: ${digest}\n${version}`);
       "-ec",
       'test "$(id -u)" = 1000 && test "$(stat -c %a /run/codex)" = 700 && test -w /run/codex && test "$(stat -c %a /tmp/codex-daemon-1000)" = 700 && test -w /tmp/codex-daemon-1000 && echo workspace-probe > /workspace/.compose-probe && grep -qx workspace-probe /home/node/Documents/Codex/.compose-probe',
     ]);
+    // The writer exits before the CLI starts. An ephemeral mount would
+    // lose the attachment when the last container releases the volume.
+    docker([
+      "run", "--rm", "--network", "none", ...mounts,
+      "--entrypoint", "/bin/sh", digest, "-ec",
+      "umask 077; mkdir /workspace/.codex-web-uploads; echo probe > /workspace/.codex-web-uploads/file",
+    ]);
     docker([
       "run",
       "--detach",
@@ -150,8 +149,6 @@ console.log(`${selected}: ${image}\nDigest: ${digest}\n${version}`);
       "none",
       ...securityArgs,
       ...mounts,
-      "--volume",
-      `${uploads}:${uploadDir}:ro`,
       digest,
       ...cli.command,
     ]);
@@ -169,17 +166,7 @@ console.log(`${selected}: ${image}\nDigest: ${digest}\n${version}`);
       ready,
       "Compose app-server must create its socket on the fresh tmpfs volume",
     );
-    // Keep the CLI running while a second UID 1000 container writes the
-    // attachment. Unmounting the last tmpfs user would discard the probe.
-    docker([
-      "run", "--rm", "--network", "none", "--volume", `${uploads}:${uploadDir}`,
-      "--entrypoint", "/bin/sh", digest, "-ec",
-      `umask 077; mkdir ${uploadDir}/codex-web-uploads-test; echo probe > ${uploadDir}/codex-web-uploads-test/file`,
-    ]);
-    docker([
-      "exec", probe, "/bin/sh", "-ec",
-      `grep -qx probe ${uploadDir}/codex-web-uploads-test/file && ! test -w ${uploadDir}`,
-    ]);
+    docker(["exec", probe, "grep", "-qx", "probe", "/workspace/.codex-web-uploads/file"]);
     // Check the alias from a separate container with the web service's mounts.
     // Merely checking inside the CLI container misses dangling cross-container links.
     docker([
@@ -206,7 +193,7 @@ console.log(`${selected}: ${image}\nDigest: ${digest}\n${version}`);
     try {
       docker(["rm", "--force", probe]);
     } catch {}
-    docker(["volume", "rm", socket, daemon, uploads, workspace]);
+    docker(["volume", "rm", socket, daemon, workspace]);
   }
 }
 

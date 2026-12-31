@@ -13,12 +13,13 @@ import serverModule from "../src/server/main.js";
 
 const { startIpcBridgeServer } = serverModule;
 
-async function startServer(t, basePath) {
+async function startServer(t, basePath, onReady) {
   const app = await startIpcBridgeServer(
     { basePath, host: "127.0.0.1", port: 0 },
     { startMainApp: false },
   );
-  t.after(() => app.close());
+  if (onReady) onReady(app);
+  else t.after(() => app.close());
 
   const address = app.server.address();
   assert.ok(address && typeof address !== "string");
@@ -48,7 +49,9 @@ for (const scenario of ["shared", "unset", "missing", "relative", "all-in-one", 
     if (scenario === "shared" || scenario === "missing") process.env.CODEX_WEB_UPLOAD_DIR = mount;
     if (scenario === "relative") process.env.CODEX_WEB_UPLOAD_DIR = "relative";
 
-    const origin = await startServer(t, "/");
+    let first;
+    const origin = await startServer(t, "/", (app) => { first = app; });
+    t.after(() => first?.close());
     const body = new FormData();
     body.append("files", new Blob(["CLI attachment probe"]), "probe.txt");
     const response = await fetch(origin + "/__backend/upload", {
@@ -61,6 +64,15 @@ for (const scenario of ["shared", "unset", "missing", "relative", "all-in-one", 
     assert.equal(file.path, file.fsPath);
     assert.equal(path.dirname(path.dirname(file.fsPath)), scenario === "shared" ? mount : parent);
     assert.equal(await fs.readFile(file.fsPath, "utf8"), "CLI attachment probe");
+    if (scenario === "shared") {
+      assert.equal(path.dirname(file.fsPath), path.join(mount, ".codex-web-uploads"));
+      await first.close();
+      first = undefined;
+      const restarted = await startServer(t, "/");
+      const preview = await fetch(restarted + "/@fs" + file.fsPath);
+      assert.equal(preview.status, 200);
+      assert.equal(await preview.text(), "CLI attachment probe");
+    }
     const warnings = warn.mock.calls.filter(({ arguments: [message] }) =>
       String(message).includes("CODEX_WEB_UPLOAD_DIR"));
     assert.equal(warnings.length, ["unset", "missing", "relative"].includes(scenario) ? 1 : 0);

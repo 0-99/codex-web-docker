@@ -353,14 +353,6 @@ function ensureElectronLikeProcessContext(): void {
 }
 
 async function createUploadRoot(shareUploads: boolean): Promise<string> {
-  const create = async (parent: string) => {
-    const root = await fs.mkdtemp(path.join(parent, "codex-web-uploads-"));
-    // mkdtemp is owner-only. The separate all-in-one CLI user needs
-    // group traversal to read attachments referenced by their local path.
-    if (shareUploads) await fs.chmod(root, 0o750);
-    return root;
-  };
-
   // Never create a missing mount point: a private directory at the same
   // path would look correctly configured but remain invisible to the CLI.
   const configured = process.env.CODEX_WEB_UPLOAD_DIR?.trim();
@@ -370,7 +362,24 @@ async function createUploadRoot(shareUploads: boolean): Promise<string> {
     let reason = configured ? "must be an absolute path" : "is unset";
     if (configured && path.isAbsolute(configured)) {
       try {
-        return await create(configured);
+        // Only create our own child inside an existing mount. Reuse it so
+        // every restart keeps old paths valid without leaving empty folders.
+        const root = path.join(configured, ".codex-web-uploads");
+        try {
+          await fs.mkdir(root, { mode: shareUploads ? 0o750 : 0o700 });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+          if (!(await fs.lstat(root)).isDirectory()) throw error;
+        }
+        await fs.access(root, fs.constants.W_OK | fs.constants.X_OK);
+        // Keep ordinary git add operations from picking up attachments,
+        // even when the workspace itself is a repository.
+        try {
+          await fs.writeFile(path.join(root, ".gitignore"), "*\n", { flag: "wx" });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        }
+        return root;
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code ?? "unknown error";
         reason = `is unavailable (${code})`;
@@ -379,11 +388,14 @@ async function createUploadRoot(shareUploads: boolean): Promise<string> {
     console.warn(
       `[uploads] CODEX_WEB_UPLOAD_DIR ${reason}. Using the system temp directory. ` +
       (external
-        ? "A separate CLI may not see file attachments. Mount the same directory in both containers and set CODEX_WEB_UPLOAD_DIR on Web."
+        ? "A separate CLI may not see file attachments. Set CODEX_WEB_UPLOAD_DIR on Web to a persistent directory mounted at the same path in both containers."
         : "Check the configured directory and its permissions."),
     );
   }
-  return create(os.tmpdir());
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "codex-web-uploads-"));
+  // The separate all-in-one CLI user needs group traversal for local paths.
+  if (shareUploads) await fs.chmod(root, 0o750);
+  return root;
 }
 
 export async function startIpcBridgeServer(
@@ -448,6 +460,7 @@ export async function startIpcBridgeServer(
           const uploadedPath = path.join(uploadRoot, randomUUID() + suffix);
 
           await fs.writeFile(uploadedPath, await part.toBuffer(), {
+            flag: "wx",
             mode: shareUploads ? 0o640 : 0o600,
           });
 

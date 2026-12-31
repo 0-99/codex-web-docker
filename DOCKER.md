@@ -117,7 +117,7 @@ addition to these delays. The sequence resets after successful recovery.
 | `CODEX_APP_SERVER_RETRY_MAX_ATTEMPTS`       | `0`                           | Retries after the first attempt; `0` means unlimited                                |
 | `CODEX_APP_SERVER_RESUME_TIMEOUT_MS`        | `30000`                       | Timeout for each thread restoration                                                 |
 | `CODEX_APP_SERVER_RECONNECT_FAILURE_ACTION` | `terminate-parent` in Docker  | On finite retry exhaustion: `terminate-parent` or `exit` (only the proxy)           |
-| `CODEX_WEB_UPLOAD_DIR` | OS temporary directory | Existing absolute directory for browser uploads. Mount at the same path in the CLI for local file references. |
+| `CODEX_WEB_UPLOAD_DIR` | OS temporary directory | Existing absolute parent of `.codex-web-uploads`. Mount at the same path in the CLI for local file references. |
 | `CODEX_WEB_USER_DATA_DIR`                   | `/home/node/.codex` in Docker | Writable Electron user-data directory for web settings, state and artifact sessions |
 | `CODEX_WEB_DISABLE_INTERNAL_APP_MCP`        | `1` in Docker                 | Disables the desktop-only `codex_app` MCP integration for an external app-server    |
 | `CODEX_WEB_ALLOW_VERIFIED_LEGACY_ROUTING` | unset (disabled) | Set to exactly `1` to permit authenticated verification when `workspaceRouting` is absent; policy checks remain mandatory |
@@ -356,30 +356,31 @@ project-scoped resource names. Existing installation-specific volumes are not
 automatically reused: explicitly map their names in your deployment override
 if you want to retain existing data rather than start fresh.
 
-**Optional shared browser uploads.** Existing stacks can upgrade without
-changing Compose. Web continues to use its system temporary directory if
-`CODEX_WEB_UPLOAD_DIR` is unset. Images can travel inline, but a separate
-CLI cannot read an attachment by path if the file is private to Web.
-Web logs a startup warning when an external app-server is configured without
-an upload directory. A relative path or a directory Web cannot use at startup
-also triggers a warning and falls back to the system temporary directory.
-Web cannot verify whether the CLI has mounted the same directory.
+**Persistent browser attachments.** If both containers already mount the
+same persistent workspace at `/workspace`, add just this setting to the
+Web service and recreate Web with the updated image:
 
-To share uploads, copy the `codex_uploads` volume definition and both mounts
-from [the Compose example](examples/docker-compose.yml). Set
-`CODEX_WEB_UPLOAD_DIR=/run/codex-uploads` on Web and recreate both services
-with their existing account and workspace volumes. Web writes to the mount
-and the CLI reads it at the same path. Both use UID 1000. Keep the rest of
-`/tmp` private.
+```yaml
+environment:
+  CODEX_WEB_UPLOAD_DIR: /workspace
+```
 
-The example gives all uploads together 128 MiB of temporary storage.
-Files accumulate while either container keeps the volume mounted. When the
-last container releases it, the temporary files disappear. Compose mounts
-an empty volume automatically on the next start. If a chat still needs an
-old file by path, upload that file again in the chat. The original on your
-device and files saved separately in the workspace are unaffected.
+Web creates `/workspace/.codex-web-uploads` and stores browser uploads there.
+The CLI can read the original path after either service restarts or is
+recreated with the same volume. No extra volume is required. Existing files
+in Web's private temporary directory are not migrated.
 
-To verify access, upload a fresh TXT file and run
+The directory contains its own `.gitignore` to keep attachments out of
+ordinary Git staging. Like other workspace data, files are accessible to
+processes with workspace permissions and may be included in backups. Web
+does not expire uploads. Removing a stored file breaks references to its
+path in earlier conversations. Monitor free space on the workspace volume.
+
+Without the setting, Web continues to use its system temporary directory.
+A separate CLI may then be unable to read path-based attachments. Web warns
+once at startup in this case. A relative or unusable configured directory
+also triggers a warning and falls back to temporary storage. Web cannot
+verify the CLI mount. To check it, upload a TXT file and run
 `docker compose exec codex-cli cat '<returned fsPath>'` with its exact path.
 
 Only the CLI joins the outbound bridge. Its additional internal network is
