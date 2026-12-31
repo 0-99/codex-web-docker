@@ -57,6 +57,27 @@ Custom numeric UIDs must also change the daemon mount path and volume owner.
 For existing deployments, follow the [current CLI migration](#migrating-an-existing-stack-to-the-shared-socket-layout)
 before changing the image tag.
 
+### Local Work
+
+Desktop decides when to enable Local Work for the authenticated account.
+To prevent registration and startup, set `CODEX_WEB_LOCAL_WORK=0` on Web
+(or the all-in-one service) and recreate that service. Leaving it unset or
+setting it to `1` preserves Desktop's authorization checks and feature gates.
+
+The image sets `CODEX_TPP_LOCAL_EXECUTOR_CLI_PATH` to a dedicated helper.
+It uses a separate connection to the configured app-server to start
+`/usr/local/bin/codex exec-server` in `/workspace` with the CLI account.
+This requires the experimental `process/spawn` API, a ChatGPT login and
+outbound access to the production environment registry. The examples use
+these CLI paths. Custom external servers must provide the same paths or
+configure their own executor helper. Web-local app tool sockets and paths
+are not forwarded across containers.
+
+The executor process starts outside the Codex sandbox with the app-server
+user's permissions. The helper accepts only Desktop's expected Linux flags
+and production registry. Keep the app-server private. Desktop manages
+restarts, and closing the dedicated connection terminates its child.
+
 ### Mobile Connect pairing
 
 Open **Settings → Connections → Control this PC** in the web UI. The fork
@@ -99,6 +120,7 @@ addition to these delays. The sequence resets after successful recovery.
 | `CODEX_WEB_USER_DATA_DIR`                   | `/home/node/.codex` in Docker | Writable Electron user-data directory for web settings, state and artifact sessions |
 | `CODEX_WEB_DISABLE_INTERNAL_APP_MCP`        | `1` in Docker                 | Disables the desktop-only `codex_app` MCP integration for an external app-server    |
 | `CODEX_WEB_ALLOW_VERIFIED_LEGACY_ROUTING` | unset (disabled) | Set to exactly `1` to permit authenticated verification when `workspaceRouting` is absent; policy checks remain mandatory |
+| `CODEX_WEB_LOCAL_WORK`                      | `1`                           | Set to `0` to disable Desktop Local Work registration and execution                 |
 | `CODEX_WEB_ELECTRON_DEBUG`                  | unset                         | Set to `1` for verbose Electron-stub calls                                          |
 
 The legacy routing opt-in belongs on the **Web container**, not the CLI. It is
