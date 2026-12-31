@@ -356,21 +356,31 @@ project-scoped resource names. Existing installation-specific volumes are not
 automatically reused: explicitly map their names in your deployment override
 if you want to retain existing data rather than start fresh.
 
-**Browser attachments in split deployments.** Images can travel inline, but
-a text attachment can reach the CLI as an absolute file path. For existing
-stacks, copy the `codex_uploads` volume definition and both mounts from
-[the Compose example](examples/docker-compose.yml), and set
-`CODEX_WEB_UPLOAD_DIR=/run/codex-uploads` on Web. Recreate both services
-with the updated Web image, keeping existing account and workspace volumes.
-Both processes use UID 1000. Web writes to the mount and the CLI reads it
-through a read-only mount. Do not share the entire `/tmp` directory.
+**Optional shared browser uploads.** Existing stacks can upgrade without
+changing Compose. Web continues to use its system temporary directory if
+`CODEX_WEB_UPLOAD_DIR` is unset. Images can travel inline, but a separate
+CLI cannot read an attachment by path if the file is private to Web.
+Web logs a startup warning when an external app-server is configured without
+an upload directory. A relative path or a directory Web cannot use at startup
+also triggers a warning and falls back to the system temporary directory.
+Web cannot verify whether the CLI has mounted the same directory.
 
-The example uses a 128 MiB tmpfs for **all** browser uploads combined.
-Files accumulate until the last container releases the volume. Adjust the
-size for your deployment. After both services stop, reattach any files you
-still need. To verify, upload a fresh TXT file and run
+To share uploads, copy the `codex_uploads` volume definition and both mounts
+from [the Compose example](examples/docker-compose.yml). Set
+`CODEX_WEB_UPLOAD_DIR=/run/codex-uploads` on Web and recreate both services
+with their existing account and workspace volumes. Web writes to the mount
+and the CLI reads it at the same path. Both use UID 1000. Keep the rest of
+`/tmp` private.
+
+The example gives all uploads together 128 MiB of temporary storage.
+Files accumulate while either container keeps the volume mounted. When the
+last container releases it, the temporary files disappear. Compose mounts
+an empty volume automatically on the next start. If a chat still needs an
+old file by path, upload that file again in the chat. The original on your
+device and files saved separately in the workspace are unaffected.
+
+To verify access, upload a fresh TXT file and run
 `docker compose exec codex-cli cat '<returned fsPath>'` with its exact path.
-Older uploads in the private Web temp directory are not migrated.
 
 Only the CLI joins the outbound bridge. Its additional internal network is
 available for optional MCP/sidecar services. The frontend uses a separate

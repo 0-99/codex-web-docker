@@ -352,6 +352,40 @@ function ensureElectronLikeProcessContext(): void {
   processWithElectronFields.type ??= "browser";
 }
 
+async function createUploadRoot(shareUploads: boolean): Promise<string> {
+  const create = async (parent: string) => {
+    const root = await fs.mkdtemp(path.join(parent, "codex-web-uploads-"));
+    // mkdtemp is owner-only. The separate all-in-one CLI user needs
+    // group traversal to read attachments referenced by their local path.
+    if (shareUploads) await fs.chmod(root, 0o750);
+    return root;
+  };
+
+  // Never create a missing mount point: a private directory at the same
+  // path would look correctly configured but remain invisible to the CLI.
+  const configured = process.env.CODEX_WEB_UPLOAD_DIR?.trim();
+  const external = process.env.CODEX_ALL_IN_ONE !== "1" &&
+    Boolean(process.env.CODEX_APP_SERVER_URL?.trim());
+  if (configured || external) {
+    let reason = configured ? "must be an absolute path" : "is unset";
+    if (configured && path.isAbsolute(configured)) {
+      try {
+        return await create(configured);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code ?? "unknown error";
+        reason = `is unavailable (${code})`;
+      }
+    }
+    console.warn(
+      `[uploads] CODEX_WEB_UPLOAD_DIR ${reason}. Using the system temp directory. ` +
+      (external
+        ? "A separate CLI may not see file attachments. Mount the same directory in both containers and set CODEX_WEB_UPLOAD_DIR on Web."
+        : "Check the configured directory and its permissions."),
+    );
+  }
+  return create(os.tmpdir());
+}
+
 export async function startIpcBridgeServer(
   options: ServerOptions,
   { startMainApp = true }: StartServerOptions = {},
@@ -390,21 +424,9 @@ export async function startIpcBridgeServer(
     },
   });
 
-  // Non-image attachments reach the CLI by absolute path. Split containers
-  // need the same mount here, without sharing unrelated process temp files.
-  const uploadParent = process.env.CODEX_WEB_UPLOAD_DIR?.trim() || os.tmpdir();
-  if (!path.isAbsolute(uploadParent)) {
-    throw new Error("CODEX_WEB_UPLOAD_DIR must be an absolute path");
-  }
-  const uploadRoot = await fs.mkdtemp(
-    path.join(uploadParent, "codex-web-uploads-"),
-  );
-
-  // mkdtemp is owner-only. The separate all-in-one CLI needs traversal
-  // and read access to browser attachments referenced by their local path.
   const shareUploads = process.env.CODEX_ALL_IN_ONE === "1" &&
     process.env.CODEX_WEB_SHARED_UID !== "1";
-  if (shareUploads) await fs.chmod(uploadRoot, 0o750);
+  const uploadRoot = await createUploadRoot(shareUploads);
 
   app.post(uploadPath, async (request, reply) => {
     if (!request.isMultipart()) {
