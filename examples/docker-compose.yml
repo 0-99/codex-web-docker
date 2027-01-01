@@ -76,9 +76,11 @@ services:
         condition: service_started
 
     environment:
-      # The image uses /workspace by default. Override only for another shared mount.
-      # CODEX_WEB_UPLOAD_DIR: /shared
-      # Optional automatic deletion in days. Unset or 0 keeps uploads indefinitely.
+      # CODEX_WEB_UPLOAD_DIR sets the parent directory (default /workspace).
+      # Web creates a hidden .codex-web-uploads subdirectory there.
+      # Only uploads inside that subdirectory are eligible for automatic deletion.
+      # CODEX_WEB_UPLOAD_DIR: /workspace
+      # Keep uploads indefinitely unless a positive number of days is set.
       # CODEX_WEB_UPLOAD_RETENTION_DAYS: "30"
       # Persist the optional account in the web-only home.
       CODEX_WEB_AUTH_DIR: /home/node/.codex/auth

@@ -15,6 +15,12 @@ services:
       - seccomp=unconfined
       - systempaths=unconfined
     environment:
+      # CODEX_WEB_UPLOAD_DIR sets the parent directory (default /workspace).
+      # Web creates a hidden .codex-web-uploads subdirectory there.
+      # Only uploads inside that subdirectory are eligible for automatic deletion.
+      # CODEX_WEB_UPLOAD_DIR: /workspace
+      # Keep uploads indefinitely unless a positive number of days is set.
+      # CODEX_WEB_UPLOAD_RETENTION_DAYS: "30"
       CODEX_WEB_BASE_PATH: ${CODEX_WEB_BASE_PATH:-/}
       # Set to 0 to prevent Local Work registration even when Desktop enables it.
       CODEX_WEB_LOCAL_WORK: ${CODEX_WEB_LOCAL_WORK:-1}
