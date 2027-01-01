@@ -610,31 +610,17 @@ and check that the exact commit is still current. A manual publish on
 The shared publisher builds by digest, verifies both provenance bundles
 against the commit, ref and signing workflow, then rechecks eligibility.
 Registry tags are updated and checked sequentially. A registry failure
-can leave a partial update. Only after both Edge tags pass does the
-lightweight Git tag `edge` move. Moving it cannot trigger publication.
+can leave a partial update. After both Edge images are verified, the
+lightweight Git tags `edge` and `all-in-one-edge` move together to the
+published commit. Moving either Git tag cannot trigger publication.
 
 ### Stable releases
 
-The owner runs **Create stable release** on `main`, selecting patch, minor
-or major. Leave the commit blank for the dispatch SHA or supply a full
-SHA from main history containing the new release workflows. Review those
-workflows before selecting an older revision. The signed annotated tag
-records the requester and validation run. **Stable release** starts on a
-new stable tag push and repeats the suites unless it independently confirms
-the exact successful gate. It creates the GitHub release after verifying both
-version tags and both stable aliases. Failed tags reserve their versions.
-
-Maintainer setup before enabling releases:
-
-- Keep repository secrets `DOCKER_USERNAME` and `DOCKER_PASSWORD` (Docker Hub token).
-- Under Settings → Rules → Rulesets, create an active tag ruleset for
-  `v*.*.*`. Restrict creation, updates and deletions. Allow only the
-  repository owner to bypass these rules. Leave `edge` outside the ruleset.
-- Restrict the `stable` environment to the branch `main` only. Store
-  `STABLE_TAG_TOKEN` there (owner fine-grained PAT for this repository,
-  Contents read/write). Register a dedicated SSH signing public key on
-  the owner's account and store its unencrypted OpenSSH private key as
-  `STABLE_TAG_SIGNING_KEY` in the same environment.
+[Create stable release](.github/workflows/stable.yml) signs an annotated
+version tag for a tested commit from `main`. On a new stable tag push,
+[Stable release](.github/workflows/release.yml) checks the validation record
+or reruns the tests. The [publisher](.github/workflows/publish.yml) verifies
+both version tags and both stable aliases before creating the GitHub release.
 
 ### App-server image compatibility checks
 

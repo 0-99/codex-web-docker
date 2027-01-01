@@ -63,7 +63,7 @@ jobs:
     needs: checks
     if: needs.checks.result == 'success'
     permissions:
-      # Only the publishing job can move the Edge Git tag.
+      # Only the publishing job can move the Edge Git tags.
       contents: write
       attestations: write
       id-token: write

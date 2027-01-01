@@ -1,18 +1,19 @@
 name: Publish tested image
-# All mutable registry tags, the Edge Git tag and GitHub Releases share one publication queue.
+# All mutable registry tags, the Edge Git tags and GitHub Releases share one publication queue.
 on:
   workflow_call:
     inputs:
       channel:
         required: true
         type: string
+    # Configure DOCKER_USERNAME and DOCKER_PASSWORD (Docker Hub token) as repository secrets.
     secrets:
       DOCKER_USERNAME:
         required: true
       DOCKER_PASSWORD:
         required: true
 
-# Both channels need contents: write for the Edge Git tag or stable release,
+# Both channels need contents: write for the Edge Git tags or stable release,
 # and attestation/OIDC access for the image provenance.
 
 env:
@@ -166,11 +167,10 @@ jobs:
             promote latest "$STANDARD"
             promote all-in-one-latest "$COMBINED"
           fi
-      # Move the lightweight Git tag only after both Edge indexes are verified.
-      # Keep this movable pointer outside the stable tag ruleset. A Git tag
-      # change alone cannot publish an image; the next successful Edge
-      # deployment restores the pointer.
-      - name: Update the Edge Git tag
+      # Keep both movable Git tags outside the stable ruleset. A tag change
+      # alone cannot publish an image. The next successful Edge deployment
+      # restores both tags to the commit behind the verified images.
+      - name: Update both Edge Git tags atomically
         if: inputs.channel == 'edge' && steps.current.outputs.tag == 'edge'
         working-directory: revision
         env:
@@ -178,9 +178,13 @@ jobs:
         run: |
           set -euo pipefail
           git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
-            push --force origin "$GITHUB_SHA:refs/tags/edge"
-          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/edge" |
-            jq -e --arg sha "$GITHUB_SHA" '.object.type == "commit" and .object.sha == $sha'
+            push --atomic --force origin \
+              "$GITHUB_SHA:refs/tags/edge" \
+              "$GITHUB_SHA:refs/tags/all-in-one-edge"
+          for tag in edge all-in-one-edge; do
+            gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" |
+              jq -e --arg sha "$GITHUB_SHA" '.object.type == "commit" and .object.sha == $sha'
+          done
       - name: Publish stable GitHub Release
         if: inputs.channel == 'stable' && steps.current.outputs.tag != ''
         env:
