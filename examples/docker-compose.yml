@@ -76,9 +76,10 @@ services:
         condition: service_started
 
     environment:
-      # Store browser attachments on the existing persistent workspace mount.
-      # Omit this setting to keep Web's private temporary storage.
-      CODEX_WEB_UPLOAD_DIR: /workspace
+      # The image uses /workspace by default. Override only for another shared mount.
+      # CODEX_WEB_UPLOAD_DIR: /shared
+      # Optional automatic deletion in days. Unset or 0 keeps uploads indefinitely.
+      # CODEX_WEB_UPLOAD_RETENTION_DAYS: "30"
       # Persist the optional account in the web-only home.
       CODEX_WEB_AUTH_DIR: /home/node/.codex/auth
       CODEX_WEB_AUTH_ENABLED: ${CODEX_WEB_AUTH_ENABLED:-0}

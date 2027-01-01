@@ -82,6 +82,7 @@ ENV NODE_ENV=production \
     HOME=/home/node \
     HOST=0.0.0.0 \
     PORT=8214 \
+    CODEX_WEB_UPLOAD_DIR=/workspace \
     CODEX_WEB_USER_DATA_DIR=/home/node/.codex \
     CODEX_WEB_DISABLE_INTERNAL_APP_MCP=1 \
     CODEX_WEB_BASE_PATH=/ \

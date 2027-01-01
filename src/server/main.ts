@@ -24,6 +24,7 @@ import {
 } from "./base-path";
 import { installWebRuntime } from "./web-runtime";
 import { installFilePreviews } from "./file-preview";
+import { installUploadRetention } from "./upload-retention";
 import { installWebAuth } from "./web-auth";
 import { verifyLegacyWorkspaceRoute } from "./workspace-routing";
 import { normalizeLanguages, withBrowserLanguages } from "./electron/locale";
@@ -439,6 +440,7 @@ export async function startIpcBridgeServer(
   const shareUploads = process.env.CODEX_ALL_IN_ONE === "1" &&
     process.env.CODEX_WEB_SHARED_UID !== "1";
   const uploadRoot = await createUploadRoot(shareUploads);
+  await installUploadRetention(app, uploadRoot);
 
   app.post(uploadPath, async (request, reply) => {
     if (!request.isMultipart()) {

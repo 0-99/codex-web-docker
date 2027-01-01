@@ -65,7 +65,7 @@ for (const service of [cli, compose.services["codex-web"]]) {
     );
   }
 }
-assert.equal(compose.services["codex-web"].environment.CODEX_WEB_UPLOAD_DIR, "/workspace");
+assert.equal(compose.services["codex-web"].environment.CODEX_WEB_UPLOAD_DIR, undefined);
 assert.equal(compose.volumes.codex_workspace.driver_opts?.type === "tmpfs", false);
 const security = cli.security_opt;
 assert.deepEqual(security, ["seccomp=unconfined", "systempaths=unconfined"]);
