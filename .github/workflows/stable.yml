@@ -1,0 +1,162 @@
+# Run from Actions on main. Leave the SHA blank to use main at dispatch.
+# For an earlier main revision, enter its full commit SHA. The selected
+# revision must contain the guarded tag-push Docker release workflow.
+# For a squash merge, use the resulting commit on main. An authorized tag creator can also
+# push a stable tag directly. Both paths trigger the stable release workflow from
+# the tagged revision, so review that workflow before tagging older commits.
+#
+# The first increment starts at 0.0.0. Choose minor for v0.1.0.
+# Later runs increment the highest reserved or published stable version.
+# Existing prerelease tags and draft releases do not reserve stable versions.
+# Follow Stable release on the new tag for checks and publication.
+#
+# Maintainer setup
+# - Configure an environment named stable restricted to the main branch only.
+# - Protect stable version tags against updates/deletions and unauthorized
+#   creation using a repository tag ruleset. Direct tags must target reviewed
+#   main history after this change.
+# - Store the owner's fine-grained token as the STABLE_TAG_TOKEN environment
+#   secret. Grant Contents read/write for this repository only and renew
+#   before expiry. Manage direct tag creation permissions in the tag ruleset.
+# - Register a dedicated SSH public key as a Signing Key on the
+#   owner's GitHub account. Store its unencrypted OpenSSH private key
+#   in the stable environment secret STABLE_TAG_SIGNING_KEY. Never reuse
+#   a personal SSH login key. Only the signing step receives this secret.
+# - The owner token allows the tag push to trigger publication. The default
+#   GITHUB_TOKEN would suppress that push-triggered workflow.
+name: Create stable release
+on:
+  workflow_dispatch:
+    inputs:
+      increment:
+        description: Version component to increment
+        required: true
+        type: choice
+        default: patch
+        options: [patch, minor, major]
+      commit:
+        description: Optional full commit SHA (leave blank for main HEAD at dispatch)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+# Serialize stable tag creation without cancelling an already tested release.
+concurrency:
+  group: create-stable-tag
+  queue: max
+
+jobs:
+  validate:
+    # A rerun could increment the version again after publication.
+    # Require a fresh dispatch from the owner on main for every tag.
+    if: >-
+      github.ref == 'refs/heads/main' && github.run_attempt == '1' &&
+      github.actor_id == github.repository_owner_id &&
+      github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.target.outputs.tag }}
+      sha: ${{ steps.target.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: target
+        name: Determine the next version and validate main history
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INCREMENT: ${{ inputs.increment }}
+          COMMIT: ${{ inputs.commit }}
+        run: python3 -I .github/scripts/release_guard.py --prepare-tag
+
+  # Validate the selected SHA before granting access to the tag token.
+  # The independent push workflow also verifies directly pushed tags.
+  checks:
+    needs: validate
+    uses: ./.github/workflows/docker-checks.yml
+    with:
+      revision: ${{ needs.validate.outputs.sha }}
+
+  tag:
+    # The push workflow checks this job name against the tag and commit.
+    # Only a job that passed the gate can start and create the tag.
+    name: Tag ${{ needs.validate.outputs.tag }} at ${{ needs.validate.outputs.sha }}
+    needs: [validate, checks]
+    if: success() && github.run_attempt == '1' && needs.checks.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: stable
+    # Keep the tested code out of the working tree. Fetch public data,
+    # sign locally and push in separate steps with separate credentials.
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ needs.validate.outputs.tag }}
+      SHA: ${{ needs.validate.outputs.sha }}
+      OWNER_ID: ${{ github.repository_owner_id }}
+    steps:
+      - name: Fetch the tested commit and the owner's registered signing keys
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          git init --bare --quiet .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth=1 origin "$SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$SHA"
+          gh api --paginate "users/$GITHUB_REPOSITORY_OWNER/ssh_signing_keys" --jq '.[].key' |
+            sed "s/^/$GITHUB_REPOSITORY_OWNER /" > "$RUNNER_TEMP/allowed_signers"
+          if [[ ! -s "$RUNNER_TEMP/allowed_signers" ]]; then
+            echo "::error::Register the public SSH signing key on the owner's GitHub account."
+            exit 1
+          fi
+
+      - name: Sign the release tag and verify it against the owner's account
+        env:
+          SIGNING_KEY: ${{ secrets.STABLE_TAG_SIGNING_KEY }}
+        shell: bash
+        run: |
+          : "${SIGNING_KEY:?Set STABLE_TAG_SIGNING_KEY in the stable environment}"
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/tag-key.XXXXXXXX")
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s\n' "$SIGNING_KEY" | tr -d '\r' > "$key"
+          unset SIGNING_KEY
+
+          # The owner signs the tag. Record who requested the release in
+          # the signed message alongside the run that validated the commit.
+          export GIT_COMMITTER_NAME="$GITHUB_REPOSITORY_OWNER"
+          export GIT_COMMITTER_EMAIL="$OWNER_ID+$GITHUB_REPOSITORY_OWNER@users.noreply.github.com"
+          message=$(printf 'Release %s\n\nTriggered-by: @%s\nValidation-run: %s' \
+            "$TAG" "$GITHUB_ACTOR" "$GITHUB_RUN_ID")
+          git -c gpg.format=ssh -c user.signingkey="$key" tag -s -m "$message" "$TAG" "$SHA"
+          git -c gpg.ssh.allowedSignersFile="$RUNNER_TEMP/allowed_signers" verify-tag "$TAG"
+
+      - name: Push only the verified tag and trigger the stable release workflow
+        env:
+          GH_TOKEN: ${{ secrets.STABLE_TAG_TOKEN }}
+        shell: bash
+        run: |
+          : "${GH_TOKEN:?Set STABLE_TAG_TOKEN in the stable environment}"
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+            push origin "refs/tags/$TAG:refs/tags/$TAG"
+          echo "Created $TAG at $SHA. Follow Stable release for publication." >> "$GITHUB_STEP_SUMMARY"
+
+      # Report GitHub's verdict separately from local verification. Once
+      # the tag exists, never retry the push to change its badge.
+      - name: Report GitHub signature verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          object=$(git rev-parse "refs/tags/$TAG")
+          reason=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$object" \
+            --jq '.verification.reason') || reason=unavailable
+          echo "GitHub tag signature status: $reason" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$reason" != valid ]]; then
+            echo "::warning::GitHub has not confirmed the tag signature ($reason)."
+          fi

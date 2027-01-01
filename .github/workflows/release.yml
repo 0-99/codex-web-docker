@@ -1,0 +1,61 @@
+name: Stable release
+
+# Stable tag creation is controlled by the tag ruleset or stable.yml. In both paths
+# GitHub publishes only after both tested images have been promoted.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+jobs:
+  verification:
+    if: github.event.created && !github.event.deleted && !github.event.forced
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      verified: ${{ steps.run.outputs.verified }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Require an increasing stable tag in main history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/release_guard.py stable
+      - id: run
+        name: Verify the manual release gate for the exact tag and SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+        run: python3 -I .github/scripts/verify_run.py
+
+  checks:
+    needs: verification
+    if: needs.verification.result == 'success' && needs.verification.outputs.verified != 'true'
+    uses: ./.github/workflows/docker-checks.yml
+    with:
+      revision: ${{ github.sha }}
+
+  publish:
+    needs: [verification, checks]
+    if: >-
+      !cancelled() && needs.verification.result == 'success' &&
+      (needs.checks.result == 'success' ||
+       (needs.checks.result == 'skipped' && needs.verification.outputs.verified == 'true'))
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      channel: stable
+    secrets:
+      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+      DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}

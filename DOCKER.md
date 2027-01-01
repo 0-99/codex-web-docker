@@ -571,7 +571,7 @@ mount instead, supply one host directory writable by UID/GID 1000 at `/data`;
 the image creates its subdirectories on first start.
 
 The default `all-in-one-edge` tag follows successfully tested `main` commits.
-Stable GitHub releases publish `all-in-one-<release-tag>` alongside the existing
+Stable tag pushes publish `all-in-one-<release-tag>` alongside the existing
 Web image tag. Set `CODEX_ALL_IN_ONE_IMAGE` to a stable tag to keep a specific Web
 build; neither tag updates a running container automatically. The CLI is pinned
 inside both image types and is upgraded only with the supported image/test pin
@@ -595,22 +595,51 @@ To build locally from the checked-out Web source, use
 
 ## Docker Hub publishing
 
-The GitHub Actions workflow publishes releases and the current `main` branch to
-`0to99/codex-web-docker` on Docker Hub for all supported platforms. Configure
-these repository secrets:
+Both variants share [one Docker Hub repository](https://hub.docker.com/r/0to99/codex-web-docker).
+Use these tags with the existing Compose examples:
 
-- `DOCKER_USERNAME`
-- `DOCKER_PASSWORD` (use a Docker Hub access token)
+| Image | Edge | Stable |
+| --- | --- | --- |
+| Standard (split deployment) | `edge` | `vX.Y.Z`, `latest` |
+| All-in-one | `all-in-one-edge` | `all-in-one-vX.Y.Z` |
 
-Publishing a GitHub release produces the release tag and the Docker metadata
-action's matching tags, including `latest` for a stable semantic version.
-The moving `edge` tag contains the latest successfully tested `main` commit.
-Publishing starts after `main` has been quiet for 10 minutes; another push restarts
-that wait and cancels the older publish run. The workflow runs the integration
-and platform smoke tests once after the wait, then verifies that `main` still
-points to the tested commit before building and pushing. A failed test leaves
-the existing `edge` image in place. `edge` does not update running containers;
-pull the new image and recreate the web container to use it.
+**Upgrade note:** At v0.5.0 both builds wrote `latest` and All-in-one won.
+Starting with the next stable publication, only Standard updates `latest`.
+Until then set `CODEX_WEB_VERSION=v0.5.0` for the split example.
+For a pinned combined deployment set `CODEX_ALL_IN_ONE_IMAGE` to the full
+image name including its All-in-one tag. Pull and recreate to update.
+
+Main pushes and explicit Dependabot merge dispatches wait ten minutes
+and check that the exact commit is still current. A manual publish on
+`main` skips the wait. Integration and platform smoke tests gate both images.
+The shared publisher builds by digest, verifies both provenance bundles
+against the commit, ref and signing workflow, then rechecks eligibility.
+Registry tags are updated and checked sequentially. A registry failure
+can leave a partial update. Only after both Edge tags pass does the
+lightweight Git tag `edge` move. Moving it cannot trigger publication.
+
+### Stable releases
+
+The owner runs **Create stable release** on `main`, selecting patch, minor
+or major. Leave the commit blank for the dispatch SHA or supply a full
+SHA from main history containing the new release workflows. Review those
+workflows before selecting an older revision. The signed annotated tag
+records the requester and validation run. **Stable release** starts on a
+new stable tag push and repeats the suites unless it independently confirms
+the exact successful gate. It creates the GitHub release after both images
+and `latest` are verified. Failed tags reserve their versions.
+
+Maintainer setup before enabling releases:
+
+- Keep repository secrets `DOCKER_USERNAME` and `DOCKER_PASSWORD` (Docker Hub token).
+- Review and import [the stable tag ruleset](.github/stable-tag-ruleset.json)
+  under Settings → Rules → Rulesets. Confirm only the owner can bypass
+  creation, update and deletion restrictions. Leave `edge` outside it.
+- Restrict the `stable` environment to the branch `main` only. Store
+  `STABLE_TAG_TOKEN` there (owner fine-grained PAT for this repository,
+  Contents read/write). Register a dedicated SSH signing public key on
+  the owner's account and store its unencrypted OpenSSH private key as
+  `STABLE_TAG_SIGNING_KEY` in the same environment.
 
 ### App-server image compatibility checks
 

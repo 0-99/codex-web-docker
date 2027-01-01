@@ -1,22 +1,8 @@
-# https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images
-# https://docs.docker.com/build/ci/github-actions/multi-platform/
-
-# This workflow uses actions that are not certified by GitHub.
-# They are provided by a third-party and are governed by
-# separate terms of service, privacy policy, and support
-# documentation.
-
-# GitHub recommends pinning actions to a commit SHA.
-# To get a newer version, you will need to update the SHA.
-# You can also reference a tag or branch, but the action may change without warning.
-
 name: Publish Docker image
 
 on:
   push:
     branches: [main]
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       dependabot_merge_sha:
@@ -24,18 +10,18 @@ on:
         type: string
         required: false
 
-# A newer main push cancels the quiet period, tests, or build for the old one.
-# Dependabot dispatches check their own SHA and cannot cancel a newer main push.
-concurrency:
-  group: publish-docker-${{ github.event_name }}-${{ github.ref }}-${{ inputs.dependabot_merge_sha }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+permissions:
+  contents: read
 
 env:
-  DOCKER_IMAGE: 0to99/codex-web-docker
   MAIN_UPDATE_SHA: ${{ inputs.dependabot_merge_sha || (github.event_name == 'push' && github.sha) || '' }}
 
 jobs:
   wait_for_main:
+    if: github.ref == 'refs/heads/main'
+    concurrency:
+      group: docker-delay-${{ github.event_name }}-${{ inputs.dependabot_merge_sha }}
+      cancel-in-progress: true
     name: Wait for a quiet main branch
     runs-on: ubuntu-latest
     permissions:
@@ -66,120 +52,24 @@ jobs:
           fi
           echo "publish=true" >> "$GITHUB_OUTPUT"
 
-  integration:
-    name: Test real Desktop and app-server
+  checks:
     needs: wait_for_main
     if: needs.wait_for_main.outputs.publish == 'true'
-    uses: ./.github/workflows/integration.yml
-    permissions:
-      contents: read
+    uses: ./.github/workflows/docker-checks.yml
+    with:
+      revision: ${{ github.sha }}
 
-  smoke_test:
-    name: Smoke-test every supported platform
-    needs: wait_for_main
-    if: needs.wait_for_main.outputs.publish == 'true'
-    uses: ./.github/workflows/docker-smoke.yml
+  publish:
+    needs: checks
+    if: needs.checks.result == 'success'
     permissions:
-      contents: read
-
-  push_to_registry:
-    name: Push Docker image to Docker Hub
-    needs: [smoke_test, integration]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
+      # Only the publishing job can move the Edge Git tag.
+      contents: write
       attestations: write
       id-token: write
-
-    steps:
-      - name: Check out the repo
-        uses: actions/checkout@v5
-
-      - name: Log in to Docker Hub
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
-        with:
-          username: ${{ secrets.DOCKER_USERNAME }}
-          password: ${{ secrets.DOCKER_PASSWORD }}
-
-      - name: Extract Docker metadata
-        id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ${{ env.DOCKER_IMAGE }}
-          tags: |
-            type=edge,branch=main
-            type=ref,event=tag
-            type=ref,event=branch,enable=${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
-
-      - name: Extract all-in-one metadata
-        id: all_in_one_meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ${{ env.DOCKER_IMAGE }}
-          tags: |
-            type=raw,value=all-in-one-edge,enable=${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
-            type=ref,event=tag,prefix=all-in-one-
-            type=ref,event=branch,prefix=all-in-one-,enable=${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@96fe6ef7f33517b61c61be40b68a1882f3264fb8 # v4.2.0
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
-
-      - name: Confirm main has not advanced during tests
-        if: env.MAIN_UPDATE_SHA != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          head_sha="$(gh api "repos/${GITHUB_REPOSITORY}/branches/main" --jq '.commit.sha')"
-          if [[ "$head_sha" != "$MAIN_UPDATE_SHA" ]]; then
-            echo "::error::main advanced to $head_sha; refusing to publish $MAIN_UPDATE_SHA"
-            exit 1
-          fi
-
-      - name: Build and push Docker image
-        id: push
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
-        with:
-          context: .
-          file: ./Dockerfile
-          platforms: linux/amd64,linux/arm64,linux/ppc64le,linux/s390x,linux/arm/v7
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            SOURCE_REVISION=${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Build and push all-in-one image
-        id: push_all_in_one
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
-        with:
-          context: .
-          file: ./Dockerfile
-          target: all-in-one
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.all_in_one_meta.outputs.tags }}
-          labels: ${{ steps.all_in_one_meta.outputs.labels }}
-          build-args: SOURCE_REVISION=${{ github.sha }}
-          cache-from: type=gha,scope=all-in-one
-          cache-to: type=gha,mode=max,scope=all-in-one
-
-      - name: Generate artifact attestation
-        uses: actions/attest-build-provenance@v3
-        with:
-          subject-name: index.docker.io/${{ env.DOCKER_IMAGE }}
-          subject-digest: ${{ steps.push.outputs.digest }}
-          push-to-registry: true
-
-      - name: Attest all-in-one image
-        uses: actions/attest-build-provenance@v3
-        with:
-          subject-name: index.docker.io/${{ env.DOCKER_IMAGE }}
-          subject-digest: ${{ steps.push_all_in_one.outputs.digest }}
-          push-to-registry: true
+    uses: ./.github/workflows/publish.yml
+    with:
+      channel: edge
+    secrets:
+      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+      DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}

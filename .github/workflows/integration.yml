@@ -2,6 +2,9 @@ name: Test real Desktop and app-server offline
 
 on:
   workflow_call:
+    inputs:
+      revision:
+        type: string
   workflow_dispatch:
 
 concurrency:
@@ -16,10 +19,13 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
       - name: Verify the derived Docker and Compose CLI defaults
         run: python3 scripts/update-codex-cli.py --check
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: npm
@@ -45,7 +51,7 @@ jobs:
               "$(command -v node)" --test test/integration/mcp-timeout.mjs
       - run: npx playwright install --with-deps chromium
       - name: Build the actual Web runtime image
-        run: docker build --build-arg SOURCE_REVISION=${{ github.sha }} --tag codex-web-chat-test:ci .
+        run: docker build --build-arg SOURCE_REVISION=${{ inputs.revision || github.sha }} --tag codex-web-chat-test:ci .
       - name: Confirm optional tools are absent from the runtime
         run: docker run --rm --network none --entrypoint /bin/sh codex-web-chat-test:ci -ec '! command -v gh; ! command -v git'
       - name: Exercise the built Web image in the real browser
@@ -68,9 +74,9 @@ jobs:
               CODEX_TEST_NETWORK_ISOLATED=1 \
               "$(command -v node)" --test test/integration/runtime-image.mjs
       - name: Build the combined Web and CLI image
-        run: docker build --target all-in-one --build-arg SOURCE_REVISION=${{ github.sha }} --tag codex-all-in-one-chat-test:ci .
+        run: docker build --target all-in-one --build-arg SOURCE_REVISION=${{ inputs.revision || github.sha }} --tag codex-all-in-one-chat-test:ci .
       # Pin the last shared-UID implementation so the upgrade fixture is reproducible.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: b69665eec9bdfca63979666d8e9cf1f9899c7f36
           path: scratch/previous-image
@@ -99,7 +105,7 @@ jobs:
           docker rm --force codex-ci-network-supported || true
       - name: Keep built-image browser failure diagnostics
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: built-image-browser
           path: scratch/integration-results/
@@ -116,11 +122,13 @@ jobs:
       matrix:
         cli: [native, supported]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
           fetch-depth: 0
       - run: docker compose --file examples/docker-compose.yml config --quiet
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: npm
@@ -174,7 +182,7 @@ jobs:
           docker rm --force "codex-ci-network-${{ matrix.cli }}" || true
       - name: Keep failure diagnostics
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: integration-${{ matrix.cli }}
           path: scratch/integration-results/
@@ -187,8 +195,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: npm
