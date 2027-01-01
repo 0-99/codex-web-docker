@@ -13,16 +13,96 @@ import serverModule from "../src/server/main.js";
 
 const { startIpcBridgeServer } = serverModule;
 
-async function startServer(t, basePath) {
+async function startServer(t, basePath, onReady) {
   const app = await startIpcBridgeServer(
     { basePath, host: "127.0.0.1", port: 0 },
     { startMainApp: false },
   );
-  t.after(() => app.close());
+  if (onReady) onReady(app);
+  else t.after(() => app.close());
 
   const address = app.server.address();
   assert.ok(address && typeof address !== "string");
   return `http://127.0.0.1:${address.port}`;
+}
+
+test("project picker hides only the active upload directory across workspace aliases", async (t) => {
+  const parent = await fs.mkdtemp(path.join(os.tmpdir(), "picker-"));
+  t.after(() => fs.rm(parent, { recursive: true, force: true }));
+  const workspace = path.join(parent, "workspace");
+  const alias = path.join(parent, "alias");
+  const upload = ".codex-web-internal";
+  const root = path.join(workspace, upload);
+  const project = path.join(workspace, "project");
+  await fs.mkdir(root, { recursive: true });
+  await fs.mkdir(path.join(project, upload), { recursive: true });
+  await fs.mkdir(path.join(workspace, ".other"));
+  await fs.symlink(workspace, alias, "junction");
+
+  async function list(directoryPath, directoriesOnly = true) {
+    const { entries } = await serverModule.getWorkspaceDirectoryEntries(
+      { directoryPath, directoriesOnly }, root,
+    );
+    return entries.map((entry) => entry.name);
+  }
+  assert.deepEqual(await list(workspace), ["project", ".other"]);
+  assert.deepEqual(await list(alias), ["project", ".other"]);
+  assert.deepEqual(await list(project), [upload]);
+  assert.ok((await list(workspace, false)).includes(upload));
+});
+
+for (const scenario of ["shared", "unset", "missing", "relative", "all-in-one", "local"]) {
+  test(`text uploads with ${scenario} storage`, async (t) => {
+    const parent = await fs.mkdtemp(path.join(os.tmpdir(), "shared-uploads-"));
+    const previous = { ...process.env };
+    const warn = t.mock.method(console, "warn", () => {});
+    t.after(async () => {
+      for (const key of ["CODEX_WEB_UPLOAD_DIR", "CODEX_APP_SERVER_URL", "CODEX_ALL_IN_ONE", "CODEX_WEB_SHARED_UID", "TMPDIR"]) {
+        if (previous[key] === undefined) delete process.env[key];
+        else process.env[key] = previous[key];
+      }
+      await fs.rm(parent, { recursive: true, force: true });
+    });
+    const mount = path.join(parent, "mount");
+    process.env.TMPDIR = parent;
+    delete process.env.CODEX_WEB_UPLOAD_DIR;
+    delete process.env.CODEX_APP_SERVER_URL;
+    if (scenario !== "local") process.env.CODEX_APP_SERVER_URL = "unix:///run/codex/app-server.sock";
+    process.env.CODEX_ALL_IN_ONE = scenario === "all-in-one" ? "1" : "0";
+    process.env.CODEX_WEB_SHARED_UID = "0";
+    if (scenario === "shared") await fs.mkdir(mount);
+    if (scenario === "shared" || scenario === "missing") process.env.CODEX_WEB_UPLOAD_DIR = mount;
+    if (scenario === "relative") process.env.CODEX_WEB_UPLOAD_DIR = "relative";
+
+    let first;
+    const origin = await startServer(t, "/", (app) => { first = app; });
+    t.after(() => first?.close());
+    const body = new FormData();
+    body.append("files", new Blob(["CLI attachment probe"]), "probe.txt");
+    const response = await fetch(origin + "/__backend/upload", {
+      method: "POST",
+      headers: { Origin: origin },
+      body,
+    });
+    assert.equal(response.status, 200);
+    const { files: [file] } = await response.json();
+    assert.equal(file.path, file.fsPath);
+    if (scenario !== "shared") assert.equal(path.dirname(path.dirname(file.fsPath)), parent);
+    assert.equal(await fs.readFile(file.fsPath, "utf8"), "CLI attachment probe");
+    if (scenario === "shared") {
+      assert.equal(path.dirname(file.fsPath), path.join(mount, ".codex-web-internal", ".uploads"));
+      await first.close();
+      first = undefined;
+      const restarted = await startServer(t, "/");
+      const preview = await fetch(restarted + "/@fs" + file.fsPath);
+      assert.equal(preview.status, 200);
+      assert.equal(await preview.text(), "CLI attachment probe");
+    }
+    const warnings = warn.mock.calls.filter(({ arguments: [message] }) =>
+      String(message).includes("CODEX_WEB_UPLOAD_DIR"));
+    assert.equal(warnings.length, ["unset", "missing", "relative"].includes(scenario) ? 1 : 0);
+    if (scenario === "missing") await assert.rejects(fs.stat(mount), { code: "ENOENT" });
+  });
 }
 
 test("serves the complete application below a configured base path", async (t) => {

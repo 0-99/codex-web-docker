@@ -7,7 +7,7 @@
 +          // Browser uploads and pasted images live on the Web host. Send
 +          // their existing data URLs across the CLI container boundary.
 +          // Keep the native path preference for shared workspace images.
-+          if (r && t && /\/(?:codex-web-uploads-[^/]+\/|codex-clipboard-)[^/]+$/.test(t))
++          if (r && t && /\/(?:\.codex-web-internal\/\.uploads\/|codex-web-uploads-[^/]+\/|codex-clipboard-)[^/]+$/.test(t))
 +            return { type: "image", url: e };
            if (!n && t) return { type: "localImage", path: t };
            if (r) return { type: "image", url: e };

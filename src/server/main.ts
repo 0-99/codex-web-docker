@@ -24,6 +24,7 @@ import {
 } from "./base-path";
 import { installWebRuntime } from "./web-runtime";
 import { installFilePreviews } from "./file-preview";
+import { installUploadRetention } from "./upload-retention";
 import { installWebAuth } from "./web-auth";
 import { verifyLegacyWorkspaceRoute } from "./workspace-routing";
 import { normalizeLanguages, withBrowserLanguages } from "./electron/locale";
@@ -287,22 +288,31 @@ function errorMessage(error: unknown): string {
   return String(error);
 }
 
-async function getWorkspaceDirectoryEntries({
+export async function getWorkspaceDirectoryEntries({
   directoryPath,
   directoriesOnly,
 }: {
   directoryPath: string | null;
   directoriesOnly: boolean;
-}): Promise<WorkspaceDirectoryEntries> {
+}, storageRoot: string): Promise<WorkspaceDirectoryEntries> {
   const requestedPath = directoryPath?.trim() || os.homedir();
   const resolvedPath = path.resolve(requestedPath);
-  const stat = await fs.stat(resolvedPath);
+  const stat = await fs.stat(resolvedPath, { bigint: true });
   if (!stat.isDirectory()) {
     throw new Error(`Directory not found: ${requestedPath}`);
   }
 
-  const entries = (await fs.readdir(resolvedPath, { withFileTypes: true }))
+  // The workspace can be mounted at two paths. Compare directory identity
+  // so the picker hides only our active store, including through either mount.
+  const children = await fs.readdir(resolvedPath, { withFileTypes: true });
+  const storageName = path.basename(storageRoot);
+  const parent = directoriesOnly && children.some((entry) => entry.name === storageName)
+    ? await fs.stat(path.dirname(storageRoot), { bigint: true }).catch(() => undefined)
+    : undefined;
+  const hideStorage = parent?.dev === stat.dev && parent.ino === stat.ino;
+  const entries = children
     .flatMap((entry): WorkspaceDirectoryEntry[] => {
+      if (hideStorage && entry.name === storageName) return [];
       const type = entry.isDirectory() ? "directory" : "file";
       if (directoriesOnly && type !== "directory") {
         return [];
@@ -352,6 +362,55 @@ function ensureElectronLikeProcessContext(): void {
   processWithElectronFields.type ??= "browser";
 }
 
+async function createUploadStorage(shareUploads: boolean) {
+  // Never create a missing mount point: a private directory at the same
+  // path would look correctly configured but remain invisible to the CLI.
+  const configured = process.env.CODEX_WEB_UPLOAD_DIR?.trim();
+  const external = process.env.CODEX_ALL_IN_ONE !== "1" &&
+    Boolean(process.env.CODEX_APP_SERVER_URL?.trim());
+  if (configured || external) {
+    let reason = configured ? "must be an absolute path" : "is unset";
+    if (configured && path.isAbsolute(configured)) {
+      try {
+        // Create each level separately so neither a missing mount nor a
+        // symlink in the workspace can silently redirect the upload store.
+        const storageRoot = path.join(configured, ".codex-web-internal");
+        const uploadRoot = path.join(storageRoot, ".uploads");
+        for (const directory of [storageRoot, uploadRoot]) {
+          try {
+            await fs.mkdir(directory, { mode: shareUploads ? 0o750 : 0o700 });
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+            if (!(await fs.lstat(directory)).isDirectory()) throw error;
+          }
+        }
+        await fs.access(uploadRoot, fs.constants.W_OK | fs.constants.X_OK);
+        // Ignore the whole application directory in Git, but only pass
+        // the attachment subdirectory to the upload and expiry handlers.
+        try {
+          await fs.writeFile(path.join(storageRoot, ".gitignore"), "*\n", { flag: "wx" });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        }
+        return { storageRoot, uploadRoot };
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code ?? "unknown error";
+        reason = `is unavailable (${code})`;
+      }
+    }
+    console.warn(
+      `[uploads] CODEX_WEB_UPLOAD_DIR ${reason}. Using the system temp directory. ` +
+      (external
+        ? "A separate CLI may not see file attachments. Set CODEX_WEB_UPLOAD_DIR on Web to a persistent directory mounted at the same path in both containers."
+        : "Check the configured directory and its permissions."),
+    );
+  }
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "codex-web-uploads-"));
+  // The separate all-in-one CLI user needs group traversal for local paths.
+  if (shareUploads) await fs.chmod(root, 0o750);
+  return { storageRoot: root, uploadRoot: root };
+}
+
 export async function startIpcBridgeServer(
   options: ServerOptions,
   { startMainApp = true }: StartServerOptions = {},
@@ -390,15 +449,10 @@ export async function startIpcBridgeServer(
     },
   });
 
-  const uploadRoot = await fs.mkdtemp(
-    path.join(os.tmpdir(), "codex-web-uploads-"),
-  );
-
-  // mkdtemp is owner-only. The separate all-in-one CLI needs traversal
-  // and read access to browser attachments referenced by their local path.
   const shareUploads = process.env.CODEX_ALL_IN_ONE === "1" &&
     process.env.CODEX_WEB_SHARED_UID !== "1";
-  if (shareUploads) await fs.chmod(uploadRoot, 0o750);
+  const { storageRoot, uploadRoot } = await createUploadStorage(shareUploads);
+  await installUploadRetention(app, uploadRoot);
 
   app.post(uploadPath, async (request, reply) => {
     if (!request.isMultipart()) {
@@ -420,8 +474,9 @@ export async function startIpcBridgeServer(
           const uploadedPath = path.join(uploadRoot, randomUUID() + suffix);
 
           await fs.writeFile(uploadedPath, await part.toBuffer(), {
-              mode: shareUploads ? 0o640 : 0o666,
-            });
+            flag: "wx",
+            mode: shareUploads ? 0o640 : 0o600,
+          });
 
           yield {
             label,
@@ -646,7 +701,7 @@ export async function startIpcBridgeServer(
 
         if (message.type === "workspace-directory-entries-request") {
           const { requestId } = message;
-          getWorkspaceDirectoryEntries(message)
+          getWorkspaceDirectoryEntries(message, storageRoot)
             .then((result) => {
               const payload: MainToRendererMessage = {
                 type: "workspace-directory-entries-result",

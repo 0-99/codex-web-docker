@@ -76,6 +76,12 @@ services:
         condition: service_started
 
     environment:
+      # CODEX_WEB_UPLOAD_DIR sets the parent directory (default /workspace).
+      # Web stores attachments in the hidden .codex-web-internal/.uploads subdirectory.
+      # Automatic cleanup only checks .uploads and leaves sibling directories alone.
+      # CODEX_WEB_UPLOAD_DIR: /workspace
+      # Keep uploads indefinitely unless a positive number of days is set.
+      # CODEX_WEB_UPLOAD_RETENTION_DAYS: "30"
       # Persist the optional account in the web-only home.
       CODEX_WEB_AUTH_DIR: /home/node/.codex/auth
       CODEX_WEB_AUTH_ENABLED: ${CODEX_WEB_AUTH_ENABLED:-0}

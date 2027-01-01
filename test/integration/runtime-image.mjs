@@ -193,6 +193,7 @@ async function verifyRuntime(t, coldStart) {
     "--mount", `type=bind,src=${webHome},dst=/home/node/.codex`,
     "--mount", `type=bind,src=${server.workspace},dst=${server.workspace}`,
     "--mount", `type=bind,src=${server.workspace},dst=/home/node/Documents/Codex`,
+    "--mount", `type=bind,src=${server.workspace},dst=/workspace`,
     "--mount", `type=bind,src=${gateway.directory},dst=${gateway.directory}`,
     "--env", `CODEX_APP_SERVER_URL=${gateway.endpoint}`,
     "--env", "CODEX_HOME=/home/node/.codex",
@@ -217,6 +218,8 @@ async function verifyRuntime(t, coldStart) {
       return false;
     }
   }, "built Web runtime endpoint", 45_000);
+  // Exercise the image default without passing upload settings in Compose.
+  docker(["exec", name, "/bin/sh", "-ec", "test -d /workspace/.codex-web-internal/.uploads"]);
 
   const browser = await chromium.launch({ headless: true });
   server.cleanup(() => browser.close());
