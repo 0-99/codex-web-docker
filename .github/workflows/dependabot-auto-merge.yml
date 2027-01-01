@@ -172,10 +172,10 @@ jobs:
           check_results = subprocess.check_output([
               "gh", "api", "--method", "GET", "--paginate",
               f"repos/{repo}/{checks_path}", "--raw-field", "per_page=100",
-              "--jq", '.jobs[] | select(.name == "Codex Web PR checks") | .conclusion',
+              "--jq", '.jobs[] | select(.name == "PR checks") | .conclusion',
           ], text=True).splitlines()
           if check_results != ["success"]:
-              skip("The Codex Web PR checks job must pass.")
+              skip("The PR checks job must pass.")
 
           with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
               print(f"number={pr['number']}", f"head={head}", f"base={base}", sep="\n", file=output)

@@ -23,7 +23,7 @@ jobs:
       revision: ${{ inputs.revision || github.sha }}
 
   pr_checks:
-    name: ${{ inputs.revision && format('Validate {0}', inputs.revision) || 'Codex Web PR checks' }}
+    name: ${{ inputs.revision && format('Validate {0}', inputs.revision) || 'PR checks' }}
     needs: [smoke, integration]
     # A skipped suite must fail the aggregate check as well.
     if: always()
