@@ -164,6 +164,7 @@ jobs:
           promote "all-in-one-$TAG" "$COMBINED"
           if [[ "$CHANNEL" == stable ]]; then
             promote latest "$STANDARD"
+            promote all-in-one-latest "$COMBINED"
           fi
       # Move the lightweight Git tag only after both Edge indexes are verified.
       # Keep this movable pointer outside the stable tag ruleset. A Git tag

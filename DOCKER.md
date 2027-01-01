@@ -570,10 +570,10 @@ and retain the old volumes until the migration is confirmed. If using a bind
 mount instead, supply one host directory writable by UID/GID 1000 at `/data`;
 the image creates its subdirectories on first start.
 
-The default `all-in-one-edge` tag follows successfully tested `main` commits.
-Stable tag pushes publish `all-in-one-<release-tag>` alongside the existing
-Web image tag. Set `CODEX_ALL_IN_ONE_IMAGE` to a stable tag to keep a specific Web
-build; neither tag updates a running container automatically. The CLI is pinned
+The combined example defaults to `all-in-one-latest`. For a specific release,
+set `CODEX_ALL_IN_ONE_IMAGE` to the full image name with its versioned tag.
+To follow tested `main` commits, switch to the commented `all-in-one-edge`
+image line. Pull and recreate the container to update it. The CLI is pinned
 inside both image types and is upgraded only with the supported image/test pin
 after required integration checks. The image records its CLI version in the
 `org.opencontainers.image.codex-cli-version` label.
@@ -596,18 +596,19 @@ To build locally from the checked-out Web source, use
 ## Docker Hub publishing
 
 Both variants share [one Docker Hub repository](https://hub.docker.com/r/0to99/codex-web-docker).
-Use these tags with the existing Compose examples:
+Both Compose examples default to stable. To use Edge, comment out the active
+`image:` line and uncomment the one below it. Environment overrides still apply.
 
 | Image | Edge | Stable |
 | --- | --- | --- |
 | Standard (split deployment) | `edge` | `vX.Y.Z`, `latest` |
-| All-in-one | `all-in-one-edge` | `all-in-one-vX.Y.Z` |
+| All-in-one | `all-in-one-edge` | `all-in-one-vX.Y.Z`, `all-in-one-latest` |
 
-**Upgrade note:** At v0.5.0 both builds wrote `latest` and All-in-one won.
-Starting with the next stable publication, only Standard updates `latest`.
-Until then set `CODEX_WEB_VERSION=v0.5.0` for the split example.
-For a pinned combined deployment set `CODEX_ALL_IN_ONE_IMAGE` to the full
-image name including its All-in-one tag. Pull and recreate to update.
+**Upgrade note:** In v0.5.0, both builds wrote `latest` and All-in-one
+overwrote Standard. The next stable publication restores `latest` to Standard
+and introduces `all-in-one-latest`. Until then, use `CODEX_WEB_VERSION=v0.5.0`
+for the split example or `CODEX_ALL_IN_ONE_IMAGE=0to99/codex-web-docker:all-in-one-v0.5.0`
+for the combined example.
 
 Main pushes and explicit Dependabot merge dispatches wait ten minutes
 and check that the exact commit is still current. A manual publish on
@@ -626,8 +627,8 @@ SHA from main history containing the new release workflows. Review those
 workflows before selecting an older revision. The signed annotated tag
 records the requester and validation run. **Stable release** starts on a
 new stable tag push and repeats the suites unless it independently confirms
-the exact successful gate. It creates the GitHub release after both images
-and `latest` are verified. Failed tags reserve their versions.
+the exact successful gate. It creates the GitHub release after verifying both
+version tags and both stable aliases. Failed tags reserve their versions.
 
 Maintainer setup before enabling releases:
 
