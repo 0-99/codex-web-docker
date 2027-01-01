@@ -604,12 +604,6 @@ Both Compose examples default to stable. To use Edge, comment out the active
 | Standard (split deployment) | `edge` | `vX.Y.Z`, `latest` |
 | All-in-one | `all-in-one-edge` | `all-in-one-vX.Y.Z`, `all-in-one-latest` |
 
-**Upgrade note:** In v0.5.0, both builds wrote `latest` and All-in-one
-overwrote Standard. The next stable publication restores `latest` to Standard
-and introduces `all-in-one-latest`. Until then, use `CODEX_WEB_VERSION=v0.5.0`
-for the split example or `CODEX_ALL_IN_ONE_IMAGE=0to99/codex-web-docker:all-in-one-v0.5.0`
-for the combined example.
-
 Main pushes and explicit Dependabot merge dispatches wait ten minutes
 and check that the exact commit is still current. A manual publish on
 `main` skips the wait. Integration and platform smoke tests gate both images.
