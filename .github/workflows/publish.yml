@@ -1,0 +1,210 @@
+name: Publish tested image
+# All mutable registry tags, the Edge Git tags and GitHub Releases share one publication queue.
+on:
+  workflow_call:
+    inputs:
+      channel:
+        required: true
+        type: string
+    secrets:
+      # Explicit caller mapping allows GitHub to resolve the environment secret.
+      DOCKER_PASSWORD:
+        required: true
+
+# Both channels need contents: write for the Edge Git tags or stable release,
+# and attestation/OIDC access for the image provenance.
+
+env:
+  DOCKER_IMAGE: docker.io/0to99/codex-web-docker
+
+jobs:
+  publish:
+    # Configure DOCKER_USERNAME as a variable and DOCKER_PASSWORD (Docker Hub token)
+    # as a secret in the publish environment.
+    environment: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    concurrency:
+      group: publish-codex-web
+      queue: max
+    steps:
+      # Take the publisher policy from main, not the revision being built.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: refs/heads/main
+          path: policy
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Check publication eligibility
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
+        run: python3 -I policy/.github/scripts/release_guard.py "$CHANNEL"
+      - name: Check out the tested revision
+        if: steps.guard.outputs.tag != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          path: revision
+          persist-credentials: false
+      - name: Verify the checkout
+        if: steps.guard.outputs.tag != ''
+        working-directory: revision
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Log in to Docker Hub
+        if: steps.guard.outputs.tag != ''
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          username: ${{ vars.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+      - name: Extract Docker metadata
+        if: steps.guard.outputs.tag != ''
+        id: meta
+        uses: docker/metadata-action@01ed1929589cb9e989fddceac0e29eb4f95e62e5
+        with:
+          images: ${{ env.DOCKER_IMAGE }}
+          flavor: latest=false
+          tags: type=raw,value=${{ steps.guard.outputs.tag }}
+      - name: Set up QEMU
+        if: steps.guard.outputs.tag != ''
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+      - name: Set up Docker Buildx
+        if: steps.guard.outputs.tag != ''
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      # Publish the immutable manifest digest first, without changing user-facing tags.
+      - name: Build and push image by digest
+        if: steps.guard.outputs.tag != ''
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: revision
+          platforms: linux/amd64,linux/arm64,linux/ppc64le,linux/s390x,linux/arm/v7
+          outputs: type=image,name=${{ env.DOCKER_IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          build-args: SOURCE_REVISION=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          labels: ${{ steps.meta.outputs.labels }}
+      - name: Generate artifact attestation
+        if: steps.guard.outputs.tag != ''
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: ${{ env.DOCKER_IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - name: All-in-one - Build and push image by digest
+        if: steps.guard.outputs.tag != ''
+        id: combined
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: revision
+          platforms: linux/amd64,linux/arm64
+          target: all-in-one
+          outputs: type=image,name=${{ env.DOCKER_IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          build-args: SOURCE_REVISION=${{ github.sha }}
+          cache-from: type=gha,scope=all-in-one
+          cache-to: type=gha,scope=all-in-one,mode=max
+          labels: ${{ steps.meta.outputs.labels }}
+      - name: All-in-one - Generate artifact attestation
+        if: steps.guard.outputs.tag != ''
+        id: combined_provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: ${{ env.DOCKER_IMAGE }}
+          subject-digest: ${{ steps.combined.outputs.digest }}
+          push-to-registry: true
+      - name: Verify the image's provenance
+        if: steps.guard.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          test -f "$BUNDLE"
+          gh attestation verify "oci://$DOCKER_IMAGE@$DIGEST" --bundle "$BUNDLE" \
+            --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/publish.yml" \
+            --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"
+      - name: All-in-one - Verify the image's provenance
+        if: steps.guard.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.combined.outputs.digest }}
+          BUNDLE: ${{ steps.combined_provenance.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          test -f "$BUNDLE"
+          gh attestation verify "oci://$DOCKER_IMAGE@$DIGEST" --bundle "$BUNDLE" \
+            --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/publish.yml" \
+            --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"
+      - name: Recheck immediately before changing registry tags
+        if: steps.guard.outputs.tag != ''
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
+        run: python3 -I policy/.github/scripts/release_guard.py "$CHANNEL"
+      - name: Promote and check both indexes
+        if: steps.current.outputs.tag != ''
+        env:
+          TAG: ${{ steps.current.outputs.tag }}
+          STANDARD: ${{ steps.push.outputs.digest }}
+          COMBINED: ${{ steps.combined.outputs.digest }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          promote() {
+            local tag=$1 digest=$2 actual
+            docker buildx imagetools create --tag "$DOCKER_IMAGE:$tag" "$DOCKER_IMAGE@$digest"
+            actual=$(docker buildx imagetools inspect "$DOCKER_IMAGE:$tag" --format '{{json .Manifest}}' | jq -r '.digest')
+            test "$actual" = "$digest"
+          }
+          promote "$TAG" "$STANDARD"
+          promote "all-in-one-$TAG" "$COMBINED"
+          if [[ "$CHANNEL" == stable ]]; then
+            promote latest "$STANDARD"
+            promote all-in-one-latest "$COMBINED"
+          fi
+      # Keep both movable Git tags outside the stable ruleset. A tag change
+      # alone cannot publish an image. The next successful Edge deployment
+      # restores both tags to the commit behind the verified images.
+      - name: Update and verify each Edge Git tag
+        if: inputs.channel == 'edge' && steps.current.outputs.tag == 'edge'
+        working-directory: revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # A rejected ref must not prevent the other published image from
+          # getting its matching Git tag. Report failure after both attempts.
+          failed=0
+          for tag in edge all-in-one-edge; do
+            if ! git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+              push --force origin "$GITHUB_SHA:refs/tags/$tag"; then
+              echo "::error::Failed to push Git tag $tag"
+              failed=1
+              continue
+            fi
+            if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" |
+              jq -e --arg sha "$GITHUB_SHA" '.object.type == "commit" and .object.sha == $sha'; then
+              echo "::error::Could not verify Git tag $tag at $GITHUB_SHA"
+              failed=1
+            fi
+          done
+          exit "$failed"
+      - name: Publish stable GitHub Release
+        if: inputs.channel == 'stable' && steps.current.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.current.outputs.tag }}
+          PREVIOUS: ${{ steps.current.outputs.previous }}
+        run: |
+          set -euo pipefail
+          args=(--repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --latest)
+          if [[ -n "$PREVIOUS" ]]; then
+            args+=(--notes-start-tag "$PREVIOUS")
+          fi
+          gh release create "$TAG" "${args[@]}"

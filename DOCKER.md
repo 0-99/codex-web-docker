@@ -570,10 +570,10 @@ and retain the old volumes until the migration is confirmed. If using a bind
 mount instead, supply one host directory writable by UID/GID 1000 at `/data`;
 the image creates its subdirectories on first start.
 
-The default `all-in-one-edge` tag follows successfully tested `main` commits.
-Stable GitHub releases publish `all-in-one-<release-tag>` alongside the existing
-Web image tag. Set `CODEX_ALL_IN_ONE_IMAGE` to a stable tag to keep a specific Web
-build; neither tag updates a running container automatically. The CLI is pinned
+The combined example defaults to `all-in-one-latest`. For a specific release,
+set `CODEX_ALL_IN_ONE_IMAGE` to the full image name with its versioned tag.
+To follow tested `main` commits, switch to the commented `all-in-one-edge`
+image line. Pull and recreate the container to update it. The CLI is pinned
 inside both image types and is upgraded only with the supported image/test pin
 after required integration checks. The image records its CLI version in the
 `org.opencontainers.image.codex-cli-version` label.
@@ -595,22 +595,33 @@ To build locally from the checked-out Web source, use
 
 ## Docker Hub publishing
 
-The GitHub Actions workflow publishes releases and the current `main` branch to
-`0to99/codex-web-docker` on Docker Hub for all supported platforms. Configure
-these repository secrets:
+Both variants share [one Docker Hub repository](https://hub.docker.com/r/0to99/codex-web-docker).
+Both Compose examples default to stable. To use Edge, comment out the active
+`image:` line and uncomment the one below it. Environment overrides still apply.
 
-- `DOCKER_USERNAME`
-- `DOCKER_PASSWORD` (use a Docker Hub access token)
+| Image | Edge | Stable |
+| --- | --- | --- |
+| Standard (split deployment) | `edge` | `vX.Y.Z`, `latest` |
+| All-in-one | `all-in-one-edge` | `all-in-one-vX.Y.Z`, `all-in-one-latest` |
 
-Publishing a GitHub release produces the release tag and the Docker metadata
-action's matching tags, including `latest` for a stable semantic version.
-The moving `edge` tag contains the latest successfully tested `main` commit.
-Publishing starts after `main` has been quiet for 10 minutes; another push restarts
-that wait and cancels the older publish run. The workflow runs the integration
-and platform smoke tests once after the wait, then verifies that `main` still
-points to the tested commit before building and pushing. A failed test leaves
-the existing `edge` image in place. `edge` does not update running containers;
-pull the new image and recreate the web container to use it.
+Main pushes and explicit Dependabot merge dispatches wait ten minutes
+and check that the exact commit is still current. A manual publish on
+`main` skips the wait. Integration and platform smoke tests gate both images.
+The shared publisher builds by digest, verifies both provenance bundles
+against the commit, ref and signing workflow, then rechecks eligibility.
+Registry tags are updated and checked sequentially. A registry failure
+can leave a partial update. After both Edge images are verified, the
+publisher updates the lightweight Git tags `edge` and `all-in-one-edge`
+independently. If one update fails, the other still runs and the workflow
+reports failure. Moving either Git tag cannot trigger publication.
+
+### Stable releases
+
+[Create stable release](.github/workflows/stable.yml) signs an annotated
+version tag for a tested commit from `main`. On a new stable tag push,
+[Stable release](.github/workflows/release.yml) checks the validation record
+or reruns the tests. The [publisher](.github/workflows/publish.yml) verifies
+both version tags and both stable aliases before creating the GitHub release.
 
 ### App-server image compatibility checks
 

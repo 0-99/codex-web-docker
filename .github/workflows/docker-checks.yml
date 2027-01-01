@@ -2,6 +2,11 @@ name: Test Codex Web pull requests
 
 on:
   pull_request:
+  workflow_call:
+    inputs:
+      revision:
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -9,17 +14,27 @@ permissions:
 jobs:
   smoke:
     uses: ./.github/workflows/docker-smoke.yml
+    with:
+      revision: ${{ inputs.revision || github.sha }}
 
   integration:
     uses: ./.github/workflows/integration.yml
+    with:
+      revision: ${{ inputs.revision || github.sha }}
 
   pr_checks:
-    name: Codex Web PR checks
+    name: ${{ inputs.revision && format('Validate {0}', inputs.revision) || 'PR checks' }}
     needs: [smoke, integration]
     # A skipped suite must fail the aggregate check as well.
     if: always()
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - run: python3 -m unittest discover -s .github/scripts -p test_release_guard.py
       - name: Require both test suites to pass
         env:
           SMOKE_RESULT: ${{ needs.smoke.result }}

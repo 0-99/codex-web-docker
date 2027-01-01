@@ -4,6 +4,9 @@ name: Smoke-test every supported platform
 
 on:
   workflow_call:
+    inputs:
+      revision:
+        type: string
 
 jobs:
   browser_runtime:
@@ -12,8 +15,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: npm
@@ -44,7 +50,10 @@ jobs:
 
     steps:
       - name: Check out the repo
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@96fe6ef7f33517b61c61be40b68a1882f3264fb8 # v4.2.0
@@ -62,7 +71,7 @@ jobs:
           push: false
           tags: codex-web-docker:smoke-${{ matrix.tag_suffix }}
           build-args: |
-            SOURCE_REVISION=${{ github.sha }}
+            SOURCE_REVISION=${{ inputs.revision || github.sha }}
           cache-from: type=gha,scope=smoke-${{ matrix.tag_suffix }}
           cache-to: type=gha,mode=max,scope=smoke-${{ matrix.tag_suffix }}
 
@@ -166,7 +175,10 @@ jobs:
           - platform: linux/arm64
             tag_suffix: arm64
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
       - run: docker compose --file examples/all-in-one.compose.yml config --quiet
       - uses: docker/setup-qemu-action@96fe6ef7f33517b61c61be40b68a1882f3264fb8 # v4.2.0
       - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
@@ -178,7 +190,7 @@ jobs:
           load: true
           platforms: ${{ matrix.platform }}
           tags: codex-web-all-in-one:smoke-${{ matrix.tag_suffix }}
-          build-args: SOURCE_REVISION=${{ github.sha }}
+          build-args: SOURCE_REVISION=${{ inputs.revision || github.sha }}
           cache-from: type=gha,scope=all-in-one-${{ matrix.tag_suffix }}
           cache-to: type=gha,mode=max,scope=all-in-one-${{ matrix.tag_suffix }}
       - name: Verify both services and the single persistent volume
