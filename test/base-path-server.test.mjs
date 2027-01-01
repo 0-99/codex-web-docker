@@ -26,6 +26,31 @@ async function startServer(t, basePath, onReady) {
   return `http://127.0.0.1:${address.port}`;
 }
 
+test("project picker hides only the active upload directory across workspace aliases", async (t) => {
+  const parent = await fs.mkdtemp(path.join(os.tmpdir(), "picker-"));
+  t.after(() => fs.rm(parent, { recursive: true, force: true }));
+  const workspace = path.join(parent, "workspace");
+  const alias = path.join(parent, "alias");
+  const upload = ".codex-web-uploads";
+  const root = path.join(workspace, upload);
+  const project = path.join(workspace, "project");
+  await fs.mkdir(root, { recursive: true });
+  await fs.mkdir(path.join(project, upload), { recursive: true });
+  await fs.mkdir(path.join(workspace, ".other"));
+  await fs.symlink(workspace, alias, "junction");
+
+  async function list(directoryPath, directoriesOnly = true) {
+    const { entries } = await serverModule.getWorkspaceDirectoryEntries(
+      { directoryPath, directoriesOnly }, root,
+    );
+    return entries.map((entry) => entry.name);
+  }
+  assert.deepEqual(await list(workspace), ["project", ".other"]);
+  assert.deepEqual(await list(alias), ["project", ".other"]);
+  assert.deepEqual(await list(project), [upload]);
+  assert.ok((await list(workspace, false)).includes(upload));
+});
+
 for (const scenario of ["shared", "unset", "missing", "relative", "all-in-one", "local"]) {
   test(`text uploads with ${scenario} storage`, async (t) => {
     const parent = await fs.mkdtemp(path.join(os.tmpdir(), "shared-uploads-"));

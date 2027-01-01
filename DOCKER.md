@@ -364,7 +364,8 @@ Web image. Web creates `/workspace/.codex-web-uploads` and the CLI can read
 the same paths after restarts. To use another shared mount, set
 `CODEX_WEB_UPLOAD_DIR` on Web to its existing absolute path.
 
-Web creates this directory at startup, so the workspace root is no longer
+The project picker hides the active upload directory under both workspace
+paths. Web creates it at startup, so the workspace root is no longer
 empty. Clone repositories into subdirectories. If the root must stay empty
 or is itself a worktree subject to `git clean -fdx`, use a separate persistent
 mount at the same path in both containers and point Web there instead.

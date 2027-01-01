@@ -288,22 +288,31 @@ function errorMessage(error: unknown): string {
   return String(error);
 }
 
-async function getWorkspaceDirectoryEntries({
+export async function getWorkspaceDirectoryEntries({
   directoryPath,
   directoriesOnly,
 }: {
   directoryPath: string | null;
   directoriesOnly: boolean;
-}): Promise<WorkspaceDirectoryEntries> {
+}, uploadRoot: string): Promise<WorkspaceDirectoryEntries> {
   const requestedPath = directoryPath?.trim() || os.homedir();
   const resolvedPath = path.resolve(requestedPath);
-  const stat = await fs.stat(resolvedPath);
+  const stat = await fs.stat(resolvedPath, { bigint: true });
   if (!stat.isDirectory()) {
     throw new Error(`Directory not found: ${requestedPath}`);
   }
 
-  const entries = (await fs.readdir(resolvedPath, { withFileTypes: true }))
+  // The workspace can be mounted at two paths. Compare directory identity
+  // so the picker hides only our active store, including through either mount.
+  const children = await fs.readdir(resolvedPath, { withFileTypes: true });
+  const uploadName = path.basename(uploadRoot);
+  const parent = directoriesOnly && children.some((entry) => entry.name === uploadName)
+    ? await fs.stat(path.dirname(uploadRoot), { bigint: true }).catch(() => undefined)
+    : undefined;
+  const hideUploads = parent?.dev === stat.dev && parent.ino === stat.ino;
+  const entries = children
     .flatMap((entry): WorkspaceDirectoryEntry[] => {
+      if (hideUploads && entry.name === uploadName) return [];
       const type = entry.isDirectory() ? "directory" : "file";
       if (directoriesOnly && type !== "directory") {
         return [];
@@ -689,7 +698,7 @@ export async function startIpcBridgeServer(
 
         if (message.type === "workspace-directory-entries-request") {
           const { requestId } = message;
-          getWorkspaceDirectoryEntries(message)
+          getWorkspaceDirectoryEntries(message, uploadRoot)
             .then((result) => {
               const payload: MainToRendererMessage = {
                 type: "workspace-directory-entries-result",
