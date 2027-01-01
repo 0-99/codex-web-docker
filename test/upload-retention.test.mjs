@@ -11,8 +11,8 @@ const day = 86400000;
 
 async function fixture(t, value) {
   const parent = await fs.mkdtemp(path.join(os.tmpdir(), "web-retention-"));
-  const root = path.join(parent, ".codex-web-uploads");
-  await fs.mkdir(root);
+  const root = path.join(parent, ".codex-web-internal", ".uploads");
+  await fs.mkdir(root, { recursive: true });
   const previous = process.env.CODEX_WEB_UPLOAD_RETENTION_DAYS;
   if (value === undefined) delete process.env.CODEX_WEB_UPLOAD_RETENTION_DAYS;
   else process.env.CODEX_WEB_UPLOAD_RETENTION_DAYS = value;
@@ -49,7 +49,9 @@ test("unlimited retention is the default and invalid settings never delete files
 test("startup expires only old generated files in the active directory", async (t) => {
   const { app, root, parent, old } = await fixture(t, "30");
   const expired = [await old(), await old(randomUUID() + ".png")];
-  const outside = await old(randomUUID(), parent);
+  const sibling = path.join(parent, ".codex-web-internal", ".other");
+  await fs.mkdir(sibling);
+  const outside = await old(randomUUID(), sibling);
   const link = path.join(root, randomUUID());
   await fs.symlink(outside, link);
   const nested = path.join(root, randomUUID());

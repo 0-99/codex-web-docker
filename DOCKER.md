@@ -118,7 +118,7 @@ addition to these delays. The sequence resets after successful recovery.
 | `CODEX_APP_SERVER_RESUME_TIMEOUT_MS`        | `30000`                       | Timeout for each thread restoration                                                 |
 | `CODEX_APP_SERVER_RECONNECT_FAILURE_ACTION` | `terminate-parent` in Docker  | On finite retry exhaustion: `terminate-parent` or `exit` (only the proxy)           |
 | `CODEX_WEB_UPLOAD_RETENTION_DAYS` | Unset (unlimited) | Optional positive whole days since last modification. Set to 0 to disable cleanup. |
-| `CODEX_WEB_UPLOAD_DIR` | `/workspace` in Docker | Existing absolute parent of `.codex-web-uploads`. Mount at the same path in the CLI for local file references. |
+| `CODEX_WEB_UPLOAD_DIR` | `/workspace` in Docker | Existing absolute parent of `.codex-web-internal/.uploads`. Mount at the same path in the CLI for local file references. |
 | `CODEX_WEB_USER_DATA_DIR`                   | `/home/node/.codex` in Docker | Writable Electron user-data directory for web settings, state and artifact sessions |
 | `CODEX_WEB_DISABLE_INTERNAL_APP_MCP`        | `1` in Docker                 | Disables the desktop-only `codex_app` MCP integration for an external app-server    |
 | `CODEX_WEB_ALLOW_VERIFIED_LEGACY_ROUTING` | unset (disabled) | Set to exactly `1` to permit authenticated verification when `workspaceRouting` is absent; policy checks remain mandatory |
@@ -360,21 +360,22 @@ if you want to retain existing data rather than start fresh.
 **Persistent browser attachments.** Both Docker images default to
 `CODEX_WEB_UPLOAD_DIR=/workspace`. Existing stacks that mount the same
 persistent workspace at this path in both containers need only the updated
-Web image. Web creates `/workspace/.codex-web-uploads` and the CLI can read
+Web image. Web creates `/workspace/.codex-web-internal/.uploads` and the CLI can read
 the same paths after restarts. To use another shared mount, set
 `CODEX_WEB_UPLOAD_DIR` on Web to its existing absolute path.
 
-The project picker hides the active upload directory under both workspace
+The project picker hides the active `.codex-web-internal` directory under both workspace
 paths. Web creates it at startup, so the workspace root is no longer
 empty. Clone repositories into subdirectories. If the root must stay empty
 or is itself a worktree subject to `git clean -fdx`, use a separate persistent
 mount at the same path in both containers and point Web there instead.
 
-The upload directory has its own `.gitignore`. Uploads are accessible to
+The `.codex-web-internal` directory has its own `.gitignore`. Uploads are accessible to
 processes with workspace permissions and may be included in backups.
 Web keeps them indefinitely by default. To enable automatic deletion, set
 `CODEX_WEB_UPLOAD_RETENTION_DAYS` on Web, for example `"30"` for 30 days.
-Web checks the active upload directory at startup and once a day. It removes
+Web checks only `.uploads` at startup and once a day. Other directories
+under `.codex-web-internal` are unaffected. Web removes
 regular files matching its generated upload names after the specified number
 of full days since their last modification. Reading a file does not reset
 the clock. Older chats can lose access to expired files. Keep unrelated

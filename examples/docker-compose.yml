@@ -77,8 +77,8 @@ services:
 
     environment:
       # CODEX_WEB_UPLOAD_DIR sets the parent directory (default /workspace).
-      # Web creates a hidden .codex-web-uploads subdirectory there.
-      # Only uploads inside that subdirectory are eligible for automatic deletion.
+      # Web stores attachments in the hidden .codex-web-internal/.uploads subdirectory.
+      # Automatic cleanup only checks .uploads and leaves sibling directories alone.
       # CODEX_WEB_UPLOAD_DIR: /workspace
       # Keep uploads indefinitely unless a positive number of days is set.
       # CODEX_WEB_UPLOAD_RETENTION_DAYS: "30"

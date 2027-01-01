@@ -294,7 +294,7 @@ export async function getWorkspaceDirectoryEntries({
 }: {
   directoryPath: string | null;
   directoriesOnly: boolean;
-}, uploadRoot: string): Promise<WorkspaceDirectoryEntries> {
+}, storageRoot: string): Promise<WorkspaceDirectoryEntries> {
   const requestedPath = directoryPath?.trim() || os.homedir();
   const resolvedPath = path.resolve(requestedPath);
   const stat = await fs.stat(resolvedPath, { bigint: true });
@@ -305,14 +305,14 @@ export async function getWorkspaceDirectoryEntries({
   // The workspace can be mounted at two paths. Compare directory identity
   // so the picker hides only our active store, including through either mount.
   const children = await fs.readdir(resolvedPath, { withFileTypes: true });
-  const uploadName = path.basename(uploadRoot);
-  const parent = directoriesOnly && children.some((entry) => entry.name === uploadName)
-    ? await fs.stat(path.dirname(uploadRoot), { bigint: true }).catch(() => undefined)
+  const storageName = path.basename(storageRoot);
+  const parent = directoriesOnly && children.some((entry) => entry.name === storageName)
+    ? await fs.stat(path.dirname(storageRoot), { bigint: true }).catch(() => undefined)
     : undefined;
-  const hideUploads = parent?.dev === stat.dev && parent.ino === stat.ino;
+  const hideStorage = parent?.dev === stat.dev && parent.ino === stat.ino;
   const entries = children
     .flatMap((entry): WorkspaceDirectoryEntry[] => {
-      if (hideUploads && entry.name === uploadName) return [];
+      if (hideStorage && entry.name === storageName) return [];
       const type = entry.isDirectory() ? "directory" : "file";
       if (directoriesOnly && type !== "directory") {
         return [];
@@ -362,7 +362,7 @@ function ensureElectronLikeProcessContext(): void {
   processWithElectronFields.type ??= "browser";
 }
 
-async function createUploadRoot(shareUploads: boolean): Promise<string> {
+async function createUploadStorage(shareUploads: boolean) {
   // Never create a missing mount point: a private directory at the same
   // path would look correctly configured but remain invisible to the CLI.
   const configured = process.env.CODEX_WEB_UPLOAD_DIR?.trim();
@@ -372,24 +372,27 @@ async function createUploadRoot(shareUploads: boolean): Promise<string> {
     let reason = configured ? "must be an absolute path" : "is unset";
     if (configured && path.isAbsolute(configured)) {
       try {
-        // Only create our own child inside an existing mount. Reuse it so
-        // every restart keeps old paths valid without leaving empty folders.
-        const root = path.join(configured, ".codex-web-uploads");
+        // Create each level separately so neither a missing mount nor a
+        // symlink in the workspace can silently redirect the upload store.
+        const storageRoot = path.join(configured, ".codex-web-internal");
+        const uploadRoot = path.join(storageRoot, ".uploads");
+        for (const directory of [storageRoot, uploadRoot]) {
+          try {
+            await fs.mkdir(directory, { mode: shareUploads ? 0o750 : 0o700 });
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+            if (!(await fs.lstat(directory)).isDirectory()) throw error;
+          }
+        }
+        await fs.access(uploadRoot, fs.constants.W_OK | fs.constants.X_OK);
+        // Ignore the whole application directory in Git, but only pass
+        // the attachment subdirectory to the upload and expiry handlers.
         try {
-          await fs.mkdir(root, { mode: shareUploads ? 0o750 : 0o700 });
+          await fs.writeFile(path.join(storageRoot, ".gitignore"), "*\n", { flag: "wx" });
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-          if (!(await fs.lstat(root)).isDirectory()) throw error;
         }
-        await fs.access(root, fs.constants.W_OK | fs.constants.X_OK);
-        // Keep ordinary git add operations from picking up attachments,
-        // even when the workspace itself is a repository.
-        try {
-          await fs.writeFile(path.join(root, ".gitignore"), "*\n", { flag: "wx" });
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        }
-        return root;
+        return { storageRoot, uploadRoot };
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code ?? "unknown error";
         reason = `is unavailable (${code})`;
@@ -405,7 +408,7 @@ async function createUploadRoot(shareUploads: boolean): Promise<string> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "codex-web-uploads-"));
   // The separate all-in-one CLI user needs group traversal for local paths.
   if (shareUploads) await fs.chmod(root, 0o750);
-  return root;
+  return { storageRoot: root, uploadRoot: root };
 }
 
 export async function startIpcBridgeServer(
@@ -448,7 +451,7 @@ export async function startIpcBridgeServer(
 
   const shareUploads = process.env.CODEX_ALL_IN_ONE === "1" &&
     process.env.CODEX_WEB_SHARED_UID !== "1";
-  const uploadRoot = await createUploadRoot(shareUploads);
+  const { storageRoot, uploadRoot } = await createUploadStorage(shareUploads);
   await installUploadRetention(app, uploadRoot);
 
   app.post(uploadPath, async (request, reply) => {
@@ -698,7 +701,7 @@ export async function startIpcBridgeServer(
 
         if (message.type === "workspace-directory-entries-request") {
           const { requestId } = message;
-          getWorkspaceDirectoryEntries(message, uploadRoot)
+          getWorkspaceDirectoryEntries(message, storageRoot)
             .then((result) => {
               const payload: MainToRendererMessage = {
                 type: "workspace-directory-entries-result",

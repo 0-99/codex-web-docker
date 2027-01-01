@@ -31,7 +31,7 @@ test("project picker hides only the active upload directory across workspace ali
   t.after(() => fs.rm(parent, { recursive: true, force: true }));
   const workspace = path.join(parent, "workspace");
   const alias = path.join(parent, "alias");
-  const upload = ".codex-web-uploads";
+  const upload = ".codex-web-internal";
   const root = path.join(workspace, upload);
   const project = path.join(workspace, "project");
   await fs.mkdir(root, { recursive: true });
@@ -87,10 +87,10 @@ for (const scenario of ["shared", "unset", "missing", "relative", "all-in-one", 
     assert.equal(response.status, 200);
     const { files: [file] } = await response.json();
     assert.equal(file.path, file.fsPath);
-    assert.equal(path.dirname(path.dirname(file.fsPath)), scenario === "shared" ? mount : parent);
+    if (scenario !== "shared") assert.equal(path.dirname(path.dirname(file.fsPath)), parent);
     assert.equal(await fs.readFile(file.fsPath, "utf8"), "CLI attachment probe");
     if (scenario === "shared") {
-      assert.equal(path.dirname(file.fsPath), path.join(mount, ".codex-web-uploads"));
+      assert.equal(path.dirname(file.fsPath), path.join(mount, ".codex-web-internal", ".uploads"));
       await first.close();
       first = undefined;
       const restarted = await startServer(t, "/");

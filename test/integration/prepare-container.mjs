@@ -138,7 +138,7 @@ console.log(`${selected}: ${image}\nDigest: ${digest}\n${version}`);
     docker([
       "run", "--rm", "--network", "none", ...mounts,
       "--entrypoint", "/bin/sh", digest, "-ec",
-      "umask 077; mkdir /workspace/.codex-web-uploads; echo probe > /workspace/.codex-web-uploads/file",
+      "umask 077; mkdir -p /workspace/.codex-web-internal/.uploads; echo probe > /workspace/.codex-web-internal/.uploads/file",
     ]);
     docker([
       "run",
@@ -166,7 +166,7 @@ console.log(`${selected}: ${image}\nDigest: ${digest}\n${version}`);
       ready,
       "Compose app-server must create its socket on the fresh tmpfs volume",
     );
-    docker(["exec", probe, "grep", "-qx", "probe", "/workspace/.codex-web-uploads/file"]);
+    docker(["exec", probe, "grep", "-qx", "probe", "/workspace/.codex-web-internal/.uploads/file"]);
     // Check the alias from a separate container with the web service's mounts.
     // Merely checking inside the CLI container misses dangling cross-container links.
     docker([

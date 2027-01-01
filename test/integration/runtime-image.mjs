@@ -219,7 +219,7 @@ async function verifyRuntime(t, coldStart) {
     }
   }, "built Web runtime endpoint", 45_000);
   // Exercise the image default without passing upload settings in Compose.
-  docker(["exec", name, "/bin/sh", "-ec", "test -d /workspace/.codex-web-uploads"]);
+  docker(["exec", name, "/bin/sh", "-ec", "test -d /workspace/.codex-web-internal/.uploads"]);
 
   const browser = await chromium.launch({ headless: true });
   server.cleanup(() => browser.close());
