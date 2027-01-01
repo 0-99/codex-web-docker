@@ -57,5 +57,4 @@ jobs:
     with:
       channel: stable
     secrets:
-      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
       DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}

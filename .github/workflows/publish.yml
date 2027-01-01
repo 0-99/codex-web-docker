@@ -6,10 +6,8 @@ on:
       channel:
         required: true
         type: string
-    # Configure DOCKER_USERNAME and DOCKER_PASSWORD (Docker Hub token) as repository secrets.
     secrets:
-      DOCKER_USERNAME:
-        required: true
+      # Explicit caller mapping allows GitHub to resolve the environment secret.
       DOCKER_PASSWORD:
         required: true
 
@@ -21,6 +19,9 @@ env:
 
 jobs:
   publish:
+    # Configure DOCKER_USERNAME as a variable and DOCKER_PASSWORD (Docker Hub token)
+    # as a secret in the publish environment.
+    environment: publish
     runs-on: ubuntu-latest
     timeout-minutes: 120
     concurrency:
@@ -55,7 +56,7 @@ jobs:
         if: steps.guard.outputs.tag != ''
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
-          username: ${{ secrets.DOCKER_USERNAME }}
+          username: ${{ vars.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
       - name: Extract Docker metadata
         if: steps.guard.outputs.tag != ''
