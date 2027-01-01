@@ -632,9 +632,9 @@ and `latest` are verified. Failed tags reserve their versions.
 Maintainer setup before enabling releases:
 
 - Keep repository secrets `DOCKER_USERNAME` and `DOCKER_PASSWORD` (Docker Hub token).
-- Review and import [the stable tag ruleset](.github/stable-tag-ruleset.json)
-  under Settings → Rules → Rulesets. Confirm only the owner can bypass
-  creation, update and deletion restrictions. Leave `edge` outside it.
+- Under Settings → Rules → Rulesets, create an active tag ruleset for
+  `v*.*.*`. Restrict creation, updates and deletions. Allow only the
+  repository owner to bypass these rules. Leave `edge` outside the ruleset.
 - Restrict the `stable` environment to the branch `main` only. Store
   `STABLE_TAG_TOKEN` there (owner fine-grained PAT for this repository,
   Contents read/write). Register a dedicated SSH signing public key on

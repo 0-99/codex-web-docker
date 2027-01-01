@@ -10,7 +10,7 @@ import verify_run
 
 SHA = "a" * 40
 HEAD = "b" * 40
-REPO = "0-99/codex-web-docker"
+REPO = "owner/repo"
 TAG = "v1.3.0"
 OWNER = "1234"
 
@@ -86,14 +86,14 @@ class PreviousChecks(unittest.TestCase):
     def setUp(self):
         self.target = {"type": "commit", "sha": SHA}
         self.annotation = {
-            "message": f"Release {TAG}\n\nTriggered-by: @0-99\nValidation-run: 42",
+            "message": f"Release {TAG}\n\nTriggered-by: @test-owner\nValidation-run: 42",
             "verification": {"verified": True},
         }
         self.run = {
             "path": ".github/workflows/stable.yml", "event": "workflow_dispatch",
             "run_attempt": 1, "head_branch": "main",
             "head_repository": {"full_name": REPO},
-            "actor": {"id": int(OWNER), "login": "0-99"},
+            "actor": {"id": int(OWNER), "login": "test-owner"},
             "triggering_actor": {"id": int(OWNER)},
         }
         self.gate = {"name": f"checks / Validate {SHA}", "conclusion": "success"}
