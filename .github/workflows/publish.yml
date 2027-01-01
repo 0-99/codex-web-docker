@@ -170,21 +170,30 @@ jobs:
       # Keep both movable Git tags outside the stable ruleset. A tag change
       # alone cannot publish an image. The next successful Edge deployment
       # restores both tags to the commit behind the verified images.
-      - name: Update both Edge Git tags atomically
+      - name: Update and verify each Edge Git tag
         if: inputs.channel == 'edge' && steps.current.outputs.tag == 'edge'
         working-directory: revision
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
-            push --atomic --force origin \
-              "$GITHUB_SHA:refs/tags/edge" \
-              "$GITHUB_SHA:refs/tags/all-in-one-edge"
+          # A rejected ref must not prevent the other published image from
+          # getting its matching Git tag. Report failure after both attempts.
+          failed=0
           for tag in edge all-in-one-edge; do
-            gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" |
-              jq -e --arg sha "$GITHUB_SHA" '.object.type == "commit" and .object.sha == $sha'
+            if ! git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+              push --force origin "$GITHUB_SHA:refs/tags/$tag"; then
+              echo "::error::Failed to push Git tag $tag"
+              failed=1
+              continue
+            fi
+            if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" |
+              jq -e --arg sha "$GITHUB_SHA" '.object.type == "commit" and .object.sha == $sha'; then
+              echo "::error::Could not verify Git tag $tag at $GITHUB_SHA"
+              failed=1
+            fi
           done
+          exit "$failed"
       - name: Publish stable GitHub Release
         if: inputs.channel == 'stable' && steps.current.outputs.tag != ''
         env:

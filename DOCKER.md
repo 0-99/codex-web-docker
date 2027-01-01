@@ -611,8 +611,9 @@ The shared publisher builds by digest, verifies both provenance bundles
 against the commit, ref and signing workflow, then rechecks eligibility.
 Registry tags are updated and checked sequentially. A registry failure
 can leave a partial update. After both Edge images are verified, the
-lightweight Git tags `edge` and `all-in-one-edge` move together to the
-published commit. Moving either Git tag cannot trigger publication.
+publisher updates the lightweight Git tags `edge` and `all-in-one-edge`
+independently. If one update fails, the other still runs and the workflow
+reports failure. Moving either Git tag cannot trigger publication.
 
 ### Stable releases
 
